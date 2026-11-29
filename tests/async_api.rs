@@ -1,7 +1,8 @@
 //! Async API tests (`async` feature): `AsyncProducer` and `AsyncConsumer`.
 //!
-//! Each test runs on a single-thread tokio runtime: a call that blocked the
-//! runtime would stop every other task, which the tests would see.
+//! The tests run on a single-thread tokio runtime: a call that blocked the
+//! runtime would stop every other task, which the tests would see. One test
+//! runs with no tokio runtime at all: the API must work with any runtime.
 
 #![cfg(feature = "async")]
 
@@ -9,8 +10,10 @@
 mod common;
 
 use std::future::Future;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Waker};
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use common::{config, message, new_db};
@@ -25,6 +28,31 @@ fn block_on<F: Future>(future: F) -> F::Output {
         .build()
         .unwrap()
         .block_on(future)
+}
+
+/// Wakes the executor of [`block_on_without_runtime`]: unparks its thread.
+struct UnparkThread(Thread);
+
+impl Wake for UnparkThread {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+/// The smallest executor, with the standard library only: polls the future,
+/// and parks the thread until its `Waker` unparks it. No tokio runtime runs,
+/// so a future relying on one (tokio's timers or sockets) would panic here.
+fn block_on_without_runtime<F: Future>(future: F) -> F::Output {
+    let mut future = pin!(future);
+    let waker = Waker::from(Arc::new(UnparkThread(thread::current())));
+    let mut context = Context::from_waker(&waker);
+    loop {
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(output) => return output,
+            // A spurious unpark only causes one more poll.
+            Poll::Pending => thread::park(),
+        }
+    }
 }
 
 /// A topic with 2 partitions holding `count` messages.
@@ -89,6 +117,42 @@ fn produce_then_consume() {
             consumer.assignment().await.unwrap(),
             vec![("t".to_string(), 0), ("t".to_string(), 1)]
         );
+        consumer.close().await.unwrap();
+    });
+}
+
+#[test]
+fn works_without_a_tokio_runtime() {
+    let (_dir, db) = new_db();
+    topic_with_messages(&db, 0);
+    block_on_without_runtime(async {
+        let mut producer = AsyncProducer::open(&db, "t").await.unwrap();
+        for i in 0..COUNT {
+            producer.send(message(i)).await.unwrap();
+        }
+        producer.close().await.unwrap();
+
+        let mut consumer = AsyncConsumer::open(&db, "g", &["t"], ConsumerConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            read(&mut consumer, COUNT as usize).await.len(),
+            COUNT as usize
+        );
+
+        // A `poll` that has to wait: the messages arrive while it is pending,
+        // and only its `Waker` can resume it.
+        let writer = thread::spawn({
+            let db = db.clone();
+            move || {
+                thread::sleep(Duration::from_millis(100));
+                produce(&db, 1);
+            }
+        });
+        let records = consumer.poll(Duration::from_secs(10)).await.unwrap();
+        assert_eq!(records.len(), 1);
+        writer.join().unwrap();
+        consumer.commit().await.unwrap();
         consumer.close().await.unwrap();
     });
 }
