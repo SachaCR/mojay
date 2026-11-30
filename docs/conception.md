@@ -197,6 +197,8 @@ flowchart LR
 
 **Événements** : `take_rebalance_events()` rend les partitions reçues (`Assigned`) et cédées (`Revoked`) depuis le dernier appel. C'est plus simple à utiliser en Rust que des callbacks, et suffit à l'application pour savoir ce qu'elle a perdu.
 
+**Partitions reçues pendant un `poll`** : un `poll` dont le rebalance prend de nouvelles partitions revient aussitôt, vide, sans rien lire. L'application voit les `Assigned`, peut faire un `seek` (par exemple vers des offsets qu'elle stocke elle-même), et le `poll` suivant les lit depuis là. C'est l'équivalent du callback d'assignation de Kafka, appelé dans `poll` avant toute lecture. Les partitions prises à l'ouverture du consumer peuvent déjà être positionnées avant le premier `poll`.
+
 **Limites** : un membre qui n'appelle plus `poll` garde ses partitions tant qu'il vit (pas de délai d'expiration). Les membres d'un groupe doivent s'abonner aux mêmes topics : sinon la répartition reste sûre (jamais deux lecteurs par partition) mais n'est plus équilibrée.
 
 **Inscription sans course** : un nouveau membre crée son fichier sous un nom temporaire, le verrouille, puis le renomme dans `members/`. Le verrou suit l'inode, donc personne ne voit jamais ce fichier sans verrou et ne le prend pour celui d'un membre mort.
@@ -213,7 +215,7 @@ flowchart LR
 - **Seulement une partition possédée**, sinon `Error::PartitionNotAssigned`, comme l'exception de Kafka : dans un groupe, une partition n'appartient qu'à un membre.
 - **Au-delà de la limite de lecture : refusé** (`Error::OffsetOutOfRange`). Une position au-delà de la fin ferait attendre `poll` sans rien dire jusqu'à ce que cet offset existe ; une faute de frappe se voit ainsi tout de suite. La limite elle-même est acceptée : c'est la fin, où arrivent les prochains messages.
 - **Avant le premier offset** (supprimé par la rétention) : accepté, puis traité comme un offset commité disparu, selon `start_from`.
-- **Rebalance** : une partition cédée avant le commit reprend chez son nouveau propriétaire au dernier commit, comme dans Kafka. Limite connue : une partition reçue pendant un `poll` est lue dans ce même `poll`, avant que l'application puisse la positionner ; Kafka permet de le faire dans le callback d'assignation, avant toute lecture. Un `seek` sur une partition qui vient d'arriver ne vaut donc qu'à partir du `poll` suivant.
+- **Rebalance** : une partition cédée avant le commit reprend chez son nouveau propriétaire au dernier commit, comme dans Kafka. Un `poll` qui reçoit des partitions revient aussitôt, sans rien lire (voir « Événements ») : l'application peut les positionner avant leur premier message, comme dans le callback d'assignation de Kafka.
 - **API async** : `AsyncConsumer` a les mêmes méthodes ; les appels s'exécutent dans l'ordre, un `seek` suivi d'un `poll` prend donc effet avant lui.
 
 **Remise à zéro des offsets d'un groupe**, l'équivalent de `kafka-consumer-groups --reset-offsets` : `Db::reset_offsets(group, topic, partition, to)` écrit de nouveaux offsets commités pour toutes les partitions du topic, ou une seule, vers `Earliest` (le premier offset), `Latest` (la limite de lecture) ou un offset donné (mêmes règles que `seek`). `Db::preview_offset_reset` calcule les mêmes changements sans rien écrire. La commande `mojay reset-offsets` affiche ce plan, et ne l'applique qu'avec `--execute`, comme l'outil de Kafka.
@@ -387,7 +389,7 @@ Après la V1, par ordre de fidélité à Kafka : ✅ positionnement d'un consume
 | Commit d'une partition cédée | Seulement en commit automatique ; en manuel, relecture depuis le dernier commit plutôt qu'un risque de perte |
 | Notification des rebalances | `take_rebalance_events()` plutôt que des callbacks |
 | `seek` au-delà de la fin | Refusé (`OffsetOutOfRange`) plutôt que d'attendre que l'offset existe : une erreur visible tout de suite vaut mieux qu'un consumer qui ne reçoit plus rien |
-| `seek` sur une partition qui vient d'arriver | Effectif au `poll` suivant, faute de callback d'assignation ; à revoir si un usage réel le demande |
+| Partitions reçues pendant un `poll` | Le `poll` revient vide, avant de les lire, pour permettre un `seek` : l'équivalent du callback d'assignation de Kafka, sans callback |
 | Remise à zéro des offsets | Groupe arrêté seulement (`GroupActive`), et aperçu par défaut dans la CLI (`--execute` pour appliquer), comme l'outil de Kafka |
 | Premier binding | Node.js avec napi-rs, avant l'ABI C et Python |
 | Appels asynchrones en Node | Un thread et une file par producteur ou consumer : ordre des appels garanti, pool de threads de Node jamais occupé |

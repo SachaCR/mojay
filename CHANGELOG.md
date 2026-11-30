@@ -13,6 +13,12 @@ turns that section into the section of the new version.
 
 ### Library (`mojay` crate)
 
+- **Changed: a `poll` that receives new partitions returns right away, empty,
+  without reading them.** The caller can check `take_rebalance_events()` and
+  `seek` the new partitions before their first message is returned, like in
+  Kafka's assignment callback. Previously, they were read in that same
+  `poll`, so a `seek` only applied from the next one.
+
 - **Added `Db::delete_topic`**: deletes a topic, its messages and the offsets
   every group committed for it, so a topic recreated under the same name
   starts empty. It is refused with the new `Error::TopicInUse` while a

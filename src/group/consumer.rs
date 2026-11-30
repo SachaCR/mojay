@@ -219,8 +219,9 @@ impl Consumer {
     /// retention is accepted, then handled like a vanished committed offset
     /// (see [`ConsumerConfig::start_from`]).
     ///
-    /// A partition received during a `poll` is read in that same `poll`: a
-    /// `seek` on it takes effect from the next `poll`.
+    /// To position a partition as soon as it is received, seek it after the
+    /// `poll` that received it: that `poll` returns before reading it (see
+    /// [`poll`](Self::poll)).
     ///
     /// # Errors
     ///
@@ -300,6 +301,12 @@ impl Consumer {
     /// Returns an empty list if nothing arrived in time. The partitions of
     /// each `poll` are served in turn, so that none is starved.
     ///
+    /// A `poll` that receives new partitions returns right away, empty,
+    /// without reading anything: check
+    /// [`take_rebalance_events`](Self::take_rebalance_events), and
+    /// [`seek`](Self::seek) them if needed; the next `poll` reads them from
+    /// there. This is the equivalent of Kafka's assignment callback.
+    ///
     /// `poll` is also when this member takes part in the group: there is no
     /// background thread. At most every 200 ms, while it runs, the member
     /// gives up its surplus partitions to newcomers and takes free ones.
@@ -318,8 +325,10 @@ impl Consumer {
         let deadline = Instant::now() + timeout;
         let mut wait = MIN_WAIT;
         loop {
-            if self.rebalance_is_due() {
-                self.rebalance()?;
+            // New partitions: let the caller see them, and seek them if it
+            // wants to, before their first message is returned.
+            if self.rebalance_is_due() && self.rebalance()? {
+                return Ok(Vec::new());
             }
             // Even with nothing to read: an idle consumer must not keep
             // segments deleted by retention open.
@@ -400,7 +409,8 @@ impl Consumer {
 
     /// Adjusts the owned partitions to this member's share: gives up the
     /// surplus, then takes free partitions if some are missing.
-    fn rebalance(&mut self) -> Result<()> {
+    /// Returns whether partitions were assigned.
+    fn rebalance(&mut self) -> Result<bool> {
         self.last_rebalance = Some(Instant::now());
         let members = self.membership.living_members()?;
         let rank = members
@@ -410,6 +420,7 @@ impl Consumer {
         let all = self.all_partitions();
         let quota = quota::quota(all.len(), members.len(), rank);
 
+        let mut assigned = false;
         while self.owned.len() > quota {
             self.release_last()?;
         }
@@ -420,11 +431,11 @@ impl Consumer {
                     break;
                 }
                 let (topic, partition) = all[(start + k) % all.len()];
-                self.try_claim(topic, partition)?;
+                assigned |= self.try_claim(topic, partition)?;
             }
             self.owned.sort_by_key(|o| (o.topic, o.partition));
         }
-        Ok(())
+        Ok(assigned)
     }
 
     /// All partitions of the subscribed topics, in the same order on every
@@ -456,20 +467,21 @@ impl Consumer {
     }
 
     /// Takes the partition if it is free, and resumes at its committed offset.
+    /// Returns whether it was taken.
     /// The offset is read *after* taking the lock: the previous member has
     /// finished writing its own before releasing.
-    fn try_claim(&mut self, topic: usize, partition: u32) -> Result<()> {
+    fn try_claim(&mut self, topic: usize, partition: u32) -> Result<bool> {
         if self
             .owned
             .iter()
             .any(|o| o.topic == topic && o.partition == partition)
         {
-            return Ok(());
+            return Ok(false);
         }
         let name = &self.topics[topic].name;
         let Some(lock) = FileLock::try_exclusive(&self.paths.partition_lock(name, partition))?
         else {
-            return Ok(());
+            return Ok(false);
         };
         let partitions = self.topics[topic].reader.partitions();
         let committed = offsets::read(&self.paths.committed_offsets(name), partitions)?
@@ -488,7 +500,7 @@ impl Consumer {
             committed,
             _lock: lock,
         });
-        Ok(())
+        Ok(true)
     }
 
     /// Where to resume a partition, based on the committed offset if it is usable.

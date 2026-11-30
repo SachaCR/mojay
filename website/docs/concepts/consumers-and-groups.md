@@ -109,6 +109,24 @@ for event in consumer.take_rebalance_events() {
 ```
 
 `take_rebalance_events()` returns the events since the last call, in order.
+
+A `poll` that receives new partitions **returns right away, empty**, without
+reading them. That leaves you the chance to `seek` them, for example to offsets
+your application stores itself, before their first message is returned:
+
+```rust
+let records = consumer.poll(Duration::from_millis(500))?;
+for event in consumer.take_rebalance_events() {
+    if let RebalanceEvent::Assigned { topic, partition } = event {
+        consumer.seek(&topic, partition, my_stored_offset(&topic, partition))?;
+    }
+}
+// The next poll reads the new partitions from there.
+```
+
+This is the equivalent of Kafka's "partitions assigned" callback, which runs
+inside `poll` before anything is fetched. Partitions a consumer receives when
+it opens can be sought before its first `poll`.
 In Node.js, `await consumer.rebalanceEvents()` returns
 `[{ kind: 'assigned' | 'revoked', topic, partition }]`.
 
@@ -185,10 +203,9 @@ elsewhere.
   that doesn't exist yet. The read limit itself is accepted. An offset already
   deleted by retention is accepted, then handled by `start_from`.
 - **Rebalances.** A partition handed over before you commit resumes at its new
-  owner from the last commit, as in Kafka. A partition received during a
-  `poll` is read in that same `poll`: a seek on it takes effect from the next
-  `poll`. Kafka lets you seek in its assignment callback, before any read;
-  Mojay has no callback.
+  owner from the last commit, as in Kafka. To position a partition as soon as
+  you receive it, seek it after the `poll` that received it: that `poll`
+  returns before reading it (see [Rebalance events](#rebalance-events)).
 
 `AsyncConsumer` has the same methods. Its calls run in order, so a `poll` made
 after a `seek` starts at the new position.

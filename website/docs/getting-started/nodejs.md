@@ -145,7 +145,7 @@ interval policy such as `fsync: 100`. See [Durability](../concepts/durability.md
 | Member | Purpose |
 | --- | --- |
 | `consumer.group` | The group name. |
-| `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. Resolves to a `ConsumerRecord[]`, empty if nothing arrived in time. |
+| `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. Resolves to a `ConsumerRecord[]`, empty if nothing arrived in time. A `poll` that receives new partitions returns at once, empty, so you can `seek` them (see `rebalanceEvents()`) before their first message. |
 | `commit()` | Commits the position of each owned partition: everything returned by `poll` so far is processed. |
 | `seek(topic, partition, offset)` | Moves the position of an owned partition: the next `poll` starts at `offset`. Nothing is saved before the next commit. Rejects with `MOJAY_PARTITION_NOT_ASSIGNED` or `MOJAY_OFFSET_OUT_OF_RANGE`. |
 | `seekToBeginning(topic, partition)`, `seekToEnd(topic, partition)` | The same, to the first available offset or to the end (only new messages). |
