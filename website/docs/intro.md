@@ -64,6 +64,11 @@ burden of running Kafka. That is what it is made for:
 - **CI pipelines**, where starting a Kafka cluster is slow and flaky.
 - **Demos and local development environments.**
 
+Keep Kafka behind your application's own interface, and the same code runs on
+Mojay during development and on Kafka in production: see
+[From Mojay to Kafka](./getting-started/from-mojay-to-kafka.md), with examples in
+Rust and TypeScript and the differences to check before switching.
+
 ### In production, at your own risk for now
 
 Mojay can also run in real applications, when the producers and the consumers
@@ -99,6 +104,9 @@ for now: test it against your own failure scenarios and keep a way back.
   Mojay's own API.
 - **Transactions or exactly-once delivery**, key compaction and compression are
   not part of version 1.
+- **Low latency between processes.** A consumer sees new messages within a few
+  milliseconds under load, but up to 50 ms after a quiet period. That's fine
+  for event logs and job queues, not for an interactive message bus.
 
 If you need any of these, use Kafka or another distributed log. If your whole
 system fits on one machine, Mojay gives you the same programming model with a
@@ -109,4 +117,5 @@ folder instead of a cluster.
 - [Getting started with Rust](./getting-started/rust.md)
 - [Getting started with Node.js](./getting-started/nodejs.md)
 - [Getting started with the command line](./getting-started/cli.md)
+- [From Mojay to Kafka](./getting-started/from-mojay-to-kafka.md), to prototype now and switch later
 - [Topics and partitions](./concepts/topics-and-partitions.md), to understand the model

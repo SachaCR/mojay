@@ -7,6 +7,14 @@ partitions, offsets and consumer groups in a local folder, with no server.
 Any number of processes on the machine can produce and consume at the same
 time; they coordinate through file locks.
 
+It is first made to **prototype Kafka-style producers and consumers without a
+broker**: keep Kafka behind your application's own interface, use Mojay on your
+machine and in your tests, and Kafka in production. Mojay behaves like Kafka
+where your code can tell (partitioning by key, ordering, consumer groups,
+committed offsets, at-least-once delivery), and it is reliable enough for real
+use on a single machine. See
+[From Mojay to Kafka](https://mojay.dev/docs/getting-started/from-mojay-to-kafka).
+
 Documentation: **[mojay.dev](https://mojay.dev)**
 
 ```rust
