@@ -160,6 +160,7 @@ Consumer options, all optional:
 | `startFrom` | `'earliest'` | Where to start when the group has committed nothing for a partition: `'earliest'` or `'latest'`. |
 | `autoCommitMs` | none | Commit automatically, at most every N milliseconds, at the start of each `poll` and on `close`. Without it, call `commit()` yourself. |
 | `maxPollBytes` | 1 MiB | Approximate maximum size of the messages returned by one `poll`. |
+| `maxPollIntervalMs` | 300000 (5 min) | If `poll` isn't called for longer than this, the consumer leaves its group and the others take its partitions, like Kafka's `max.poll.interval.ms`. `commit()` then rejects with `MOJAY_REMOVED_FROM_GROUP` until the next `poll`. |
 
 A `ConsumerRecord` has `topic`, `partition`, `offset`, `timestamp` (ms), and
 `key`, `value` and `headers` as `Buffer`s (`key` and `value` are absent when the

@@ -96,7 +96,7 @@ With automatic commit, positions are committed at most once per chosen interval,
 
 ## Limits
 
-- A member that stops calling `poll` keeps its partitions for as long as its process lives: there is no processing timeout, only crash detection.
+- A member that stops calling `poll` for longer than `max_poll_interval` (5 minutes by default) leaves its group by itself. Another process can't take its partitions, since a `flock` can't be stolen, so a watchdog thread inside the stuck member releases them. A frozen process (stopped, in a debugger) releases nothing. See [A consumer that stops polling](../concepts/consumers-and-groups.md#a-consumer-that-stops-polling).
 - Members of a group should subscribe to the same topics. Otherwise the assignment stays safe (never two readers on a partition) but is no longer balanced.
 - Rebalancing takes about 200 ms per iteration.
 - Like everything in Mojay, groups work between processes of one machine, on a local file system.

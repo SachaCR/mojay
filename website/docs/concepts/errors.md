@@ -20,6 +20,7 @@ stable `code`.
 | `UnknownPartition { partition, partitions }` | `MOJAY_UNKNOWN_PARTITION` | A partition number the topic does not have. | Use a number below `partitions`. |
 | `PartitionNotAssigned { topic, partition }` | `MOJAY_PARTITION_NOT_ASSIGNED` | `seek` on a partition this consumer does not own: another member of its group owns it, or it does not read that topic. | Check `assignment()` first. |
 | `GroupActive(group)` | `MOJAY_GROUP_ACTIVE` | `reset_offsets` while a member of the group is alive, in any process. Nothing was changed. | Stop the group's consumers, then reset again. |
+| `RemovedFromGroup(group)` | `MOJAY_REMOVED_FROM_GROUP` | `commit` after the consumer left its group for not calling `poll` within `max_poll_interval`. Its partitions belong to other members; nothing was committed. | Call `poll`: it joins the group again. The messages since the last commit will be read again. |
 | `InvalidName { name, reason }` | `MOJAY_INVALID_NAME` | A topic or group name that is empty, longer than 249 characters, starts with `.`, or has characters other than ASCII letters, digits, `.`, `_` and `-`. | Fix the name. |
 | `InvalidConfig(reason)` | `MOJAY_INVALID_CONFIG` | A configuration Mojay refuses: partitions outside 1 to 10,000, a segment size out of range, an `fsync` interval of zero, a consumer with no topic or the same topic twice. | Fix the configuration. The message says what is wrong. |
 | `RecordTooLarge { size, max }` | `MOJAY_RECORD_TOO_LARGE` | An encoded message larger than the topic's `max_message_bytes` (1 MiB by default, up to 16 MiB). Nothing was written. | Split the message, store large payloads elsewhere and send a reference, or raise the topic's `max_message_bytes` (and Kafka's `max.message.bytes`). |
@@ -73,6 +74,7 @@ for humans and may change.
 | `MOJAY_UNKNOWN_PARTITION` | No such partition. |
 | `MOJAY_PARTITION_NOT_ASSIGNED` | `seek` on a partition this consumer does not own. |
 | `MOJAY_GROUP_ACTIVE` | `resetOffsets` while one of the group's consumers is open. |
+| `MOJAY_REMOVED_FROM_GROUP` | `commit` after the consumer left its group for not calling `poll` within `maxPollIntervalMs`. |
 | `MOJAY_INVALID_NAME` | Invalid topic or group name. |
 | `MOJAY_INVALID_CONFIG` | Configuration refused by Mojay (0 partitions, segment too small, `fsync: 0`…). |
 | `MOJAY_INVALID_ARGUMENT` | An option with a value the binding does not accept, such as `fsync: 'sometimes'`, `startFrom: 'middle'` or a negative `retentionBytes`. |
