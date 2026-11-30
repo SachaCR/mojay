@@ -1,11 +1,18 @@
 # Mojay — note de conception
 
 Version versionnée avec le code de la [note de conception en ligne](https://claude.ai/artifact/674k8FuSABpT9t2fr7fA1w).
-Dernière mise à jour : 20 novembre 2026.
+Dernière mise à jour : 30 novembre 2026.
 
 ## Contexte et objectifs
 
 Mojay est une bibliothèque Rust qui offre topics, partitions, offsets et consumer groups dans un simple dossier local, sans serveur ni Docker. C'est l'équivalent de SQLite pour Kafka : on ouvre un dossier, on produit, on consomme.
+
+**À quoi sert Mojay**
+
+- **D'abord, prototyper des producteurs et des consumers à la Kafka, sans broker.** Une application qui isole Kafka derrière sa propre interface (un *port*, au sens de l'architecture hexagonale) branche Mojay en développement et dans ses tests, puis Kafka en production. L'API de Mojay n'a donc pas besoin d'être celle de Kafka ; ce qui compte, c'est que ses **comportements** le soient : partitionnement par clé (murmur2), ordre par partition, consumer groups et rebalances, offsets commités, livraison at-least-once, rétention.
+- **Ensuite, un usage réel sur une seule machine**, entre processus. La fiabilité reste la première règle (voir AGENT.md) : un outil de prototypage qui perdrait ou inventerait des messages apprendrait de fausses choses sur le code qui l'utilise.
+
+Pour choisir entre deux évolutions, la question est donc : rend-elle Mojay plus fidèle à Kafka, ou plus simple à mettre en place ? La performance vient après.
 
 **Objectifs de la V1**
 
@@ -21,6 +28,7 @@ Mojay est une bibliothèque Rust qui offre topics, partitions, offsets et consum
 - Transactions et exactly-once.
 - Compaction par clé, compression.
 - Systèmes de fichiers réseau (NFS, SMB), et Windows : la V1 cible macOS et Linux.
+- **Faible latence.** Mojay n'est pas un bus de messages interactif entre processus. La latence de livraison mesurée, quelques millisecondes sous charge et au plus 50 ms après une période calme (voir « Attente de nouveaux messages »), suffit aux usages visés : Kafka lui-même n'est pas choisi pour sa latence. La notification événementielle n'est donc pas prévue tant qu'un usage réel ne la demande pas.
 
 ## Concepts
 
@@ -155,7 +163,7 @@ Un topic accepte autant de consumers que voulu, sans attendre aucun verrou en le
 - **Offset disparu** : si la rétention a supprimé l'offset demandé, la même politique s'applique : avec `Earliest`, le consumer repart du nouveau premier offset, sans erreur.
 - **Attente de nouveaux messages** : en V1, un polling adaptatif de la limite de lecture en mémoire partagée, de 1 ms à 50 ms selon l'activité. Le coût est négligeable, car c'est une simple lecture mémoire.
 
-`inotify` et `kqueue` ne signalent pas les écritures faites via `mmap`. Une notification événementielle demandera donc un canal séparé, à étudier après la V1.
+`inotify` et `kqueue` ne signalent pas les écritures faites via `mmap`. Une notification événementielle demanderait donc un canal séparé, par exemple une attente sur une adresse de la mémoire partagée (`futex` sous Linux, `os_sync_wait_on_address` à partir de macOS 14.4). Elle n'est pas prévue : la faible latence est un non-objectif (voir « Contexte et objectifs »).
 
 ## Consumer groups sans serveur
 
@@ -332,13 +340,14 @@ Le MVP se construit de bas en haut. Chaque étape est testable seule, en commen�
 9. ✅ Benchmarks (`bench/`) et *group commit* : le `fsync` hors du verrou d'écriture, partagé par les writers concurrents.
 10. Plus tard, selon les besoins : une ABI C (pour Go, C++…) et un binding Python (PyO3).
 
-Après la V1 : index temporel (positionnement par timestamp), compression, compaction par clé, notification événementielle, couche protocole Kafka.
+Après la V1, par ordre de fidélité à Kafka : positionnement d'un consumer sur un offset (`seek`), puis par timestamp (index temporel), compaction par clé, compression, couche protocole Kafka. La notification événementielle seulement si un usage réel la demande (voir les non-objectifs).
 
 
 ## Décisions
 
 | Sujet | Décision |
 | --- | --- |
+| Usage visé | Prototyper des applications à la Kafka sans broker, derrière l'interface de l'application, puis un usage réel sur une machine. Fidélité des comportements à Kafka et simplicité avant la performance ; la faible latence est un non-objectif |
 | Politique `fsync` par défaut | `Always` |
 | Taille de segment par défaut | 64 Mio |
 | Hash de partitionnement | murmur2, compatible Kafka |
