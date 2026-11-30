@@ -38,7 +38,7 @@ coordinator process:
 
 - A member is **alive** as long as it holds a lock on its own file in the
   group's folder. When its process exits or crashes, the operating system
-  releases the lock immediately: there is no heartbeat and no session timeout.
+  releases the lock immediately: no heartbeat is needed to detect a crash.
 - Members are ranked by the time they joined: rank 0 is the oldest.
 - A member **owns** a partition while it holds that partition's lock.
 
@@ -173,6 +173,7 @@ few milliseconds.
 | `start_from` | `StartFrom::Earliest` | Where to start a partition when the group has no usable committed offset: `Earliest` or `Latest`. |
 | `auto_commit` | `None` (manual) | `Some(interval)` commits automatically. See [Offsets and commits](./offsets-and-commits.md#manual-or-automatic-commit). |
 | `max_poll_bytes` | 1 MiB | Approximate maximum size of the messages returned by one `poll`. |
+| `max_poll_interval` | 5 minutes | If `poll` isn't called for longer than this, the consumer leaves its group. `None` disables it. See [A consumer that stops polling](#a-consumer-that-stops-polling). |
 
 `db.consumer` fails with `Error::UnknownTopic` if a topic does not exist, and
 with `Error::InvalidConfig` if the list of topics is empty or has a duplicate.
@@ -232,6 +233,35 @@ member of the group is alive, in any process: it would overwrite the new
 offsets at its next commit. In Node.js: `db.resetOffsets(group, topic, { to })`
 and `db.previewOffsetReset(...)`. From the command line:
 [`mojay reset-offsets`](../getting-started/cli.md#reset-offsets).
+
+## A consumer that stops polling
+
+If your code doesn't call `poll` for longer than `max_poll_interval` (5 minutes
+by default), the consumer **leaves its group**, as a Kafka consumer does after
+`max.poll.interval.ms`. Its partitions go to the other members at their next
+`poll`, so a stuck consumer can't hold them forever. Time spent inside `poll`
+doesn't count; calling `commit()` doesn't reset the clock.
+
+- **Nothing is committed on the way out**, even with automatic commit: your
+  code may still be processing the last messages. The new owners resume from
+  the last commit, so those messages are read again (at-least-once).
+- **`commit()` fails** with `Error::RemovedFromGroup` until the next `poll`,
+  and writes nothing: the partitions belong to others now.
+- **The next `poll` joins the group again**: `take_rebalance_events()` returns
+  `Revoked` for every partition it lost, and it gets its share back as a new
+  member.
+
+```rust
+let config = ConsumerConfig {
+    max_poll_interval: Some(Duration::from_secs(60)), // or None to disable
+    ..ConsumerConfig::default()
+};
+```
+
+A background thread per consumer watches the time between two `poll`s: another
+process can't take a partition whose lock is still held, so the stuck consumer
+must give it back itself. A process that is frozen (stopped, or paused in a
+debugger) gives nothing back.
 
 ## Reading without a group: `TopicReader`
 

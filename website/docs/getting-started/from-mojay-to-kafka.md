@@ -189,6 +189,7 @@ depends on your client library.
 | The consumer's group name | `group.id` |
 | `ConsumerConfig::start_from` | `auto.offset.reset` |
 | `ConsumerConfig::auto_commit` | `enable.auto.commit` and `auto.commit.interval.ms` |
+| `ConsumerConfig::max_poll_interval` | `max.poll.interval.ms` |
 | The topic's `max_message_bytes` | The topic's `max.message.bytes` (and the producer's `max.request.size`) |
 | `consumer.poll(timeout)` | The client's poll, or receive, call |
 | `consumer.commit()` | Commit the consumer's offsets |
@@ -225,7 +226,7 @@ It differs on:
 | --- | --- | --- |
 | Machines | One machine, one disk, no replication | A cluster, with replicas |
 | Largest message | 1 MiB by default, up to 16 MiB per topic (`max_message_bytes`) | About 1 MB by default (`max.message.bytes`), configurable |
-| A member that stops polling | Keeps its partitions until it polls again, closes or dies: there is no session timeout | Removed from the group after `max.poll.interval.ms` |
+| A member that stops polling | Leaves the group after `max_poll_interval` (5 min by default), from inside its own process: a frozen process keeps its partitions | Removed from the group after `max.poll.interval.ms` (5 min by default) |
 | Rebalances | During `poll`, at most every 200 ms | Coordinated by the broker |
 | Delivery latency | A few milliseconds under load, up to 50 ms after a quiet period | Depends on the cluster and the client settings |
 | Partition count | Fixed at creation | Can be increased (which moves keys to other partitions) |

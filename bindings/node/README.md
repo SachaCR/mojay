@@ -110,7 +110,8 @@ in order. Without a `value`, the message is a tombstone.
 
 Options: `startFrom` (`'earliest'` by default, or `'latest'`), `autoCommitMs`
 (automatic commit at most every N ms; without it, call `commit()` yourself),
-`maxPollBytes`.
+`maxPollBytes`, `maxPollIntervalMs` (300000 by default: a consumer that doesn't
+call `poll` for longer leaves its group, like Kafka's `max.poll.interval.ms`).
 
 A read message (`ConsumerRecord`) has `topic`, `partition`, `offset`,
 `timestamp` (ms), and `key`, `value`, `headers` as `Buffer`s.
@@ -154,6 +155,7 @@ try {
 | `MOJAY_TOPIC_EXISTS` | `createTopic` on a topic that already exists. |
 | `MOJAY_UNKNOWN_TOPIC` | No such topic. |
 | `MOJAY_GROUP_ACTIVE` | `resetOffsets` while one of the group's consumers is open: close them first. |
+| `MOJAY_REMOVED_FROM_GROUP` | `commit` after the consumer left its group for not calling `poll` within `maxPollIntervalMs`. The next `poll` joins it again. |
 | `MOJAY_PARTITION_NOT_ASSIGNED` | `seek` on a partition this consumer does not own. |
 | `MOJAY_TOPIC_IN_USE` | `deleteTopic` while a producer or consumer has the topic open: close them first. |
 | `MOJAY_UNKNOWN_PARTITION` | No such partition. |

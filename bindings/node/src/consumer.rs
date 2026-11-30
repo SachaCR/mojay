@@ -23,6 +23,10 @@ pub struct ConsumerOptions {
     pub auto_commit_ms: Option<u32>,
     /// Approximate maximum size of the messages returned by one `poll`.
     pub max_poll_bytes: Option<u32>,
+    /// If `poll` is not called for longer than this many milliseconds, the
+    /// consumer leaves its group and the other members take its partitions,
+    /// like Kafka's `max.poll.interval.ms`. 300000 (5 minutes) by default.
+    pub max_poll_interval_ms: Option<u32>,
 }
 
 impl ConsumerOptions {
@@ -45,6 +49,11 @@ impl ConsumerOptions {
             max_poll_bytes: self
                 .max_poll_bytes
                 .map_or(defaults.max_poll_bytes, |b| b as usize),
+            max_poll_interval: self
+                .max_poll_interval_ms
+                .map_or(defaults.max_poll_interval, |ms| {
+                    Some(Duration::from_millis(u64::from(ms)))
+                }),
         })
     }
 }

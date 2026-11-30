@@ -126,6 +126,12 @@ export interface ConsumerOptions {
   autoCommitMs?: number
   /** Approximate maximum size of the messages returned by one `poll`. */
   maxPollBytes?: number
+  /**
+   * If `poll` is not called for longer than this many milliseconds, the
+   * consumer leaves its group and the other members take its partitions,
+   * like Kafka's `max.poll.interval.ms`. 300000 (5 minutes) by default.
+   */
+  maxPollIntervalMs?: number
 }
 
 /** A message that was read. */

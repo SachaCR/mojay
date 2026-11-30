@@ -80,6 +80,14 @@ pub enum Error {
         partition: u32,
     },
 
+    /// The consumer left its group because the application did not call
+    /// `poll` for longer than its `max_poll_interval`: its partitions were
+    /// handed over to the other members, without a commit. Nothing was
+    /// committed. The next `poll` joins the group again; the messages
+    /// returned since the last commit will be read again.
+    #[error("the consumer left group \"{0}\": poll was not called within max_poll_interval")]
+    RemovedFromGroup(String),
+
     /// The group's committed offsets cannot be reset: a member of the group
     /// is alive, and would overwrite them. Stop its consumers first.
     #[error("group \"{0}\" has live members: stop its consumers first")]

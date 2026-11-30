@@ -384,3 +384,28 @@ test('a topic refuses messages larger than its limit, 1 MiB by default', async (
   await Promise.all([small.close(), byDefault.close()])
   throwsWithCode(() => db.createTopic('huge', { maxMessageBytes: 32 * 1024 * 1024 }), 'MOJAY_INVALID_CONFIG')
 })
+
+test('a consumer that stops polling leaves its group (maxPollIntervalMs)', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('orders', { partitions: 2 })
+  const stuck = db.consumer('billing', ['orders'], { maxPollIntervalMs: 200 })
+  assert.equal((await stuck.assignment()).length, 2)
+  // Committing without polling still counts as stuck.
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    assert.ok(Date.now() < deadline, 'never left the group')
+    try {
+      await stuck.commit()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    } catch (error) {
+      assert.equal(error.code, 'MOJAY_REMOVED_FROM_GROUP')
+      break
+    }
+  }
+  const other = db.consumer('billing', ['orders'])
+  while ((await other.assignment()).length !== 2) {
+    assert.ok(Date.now() < deadline, 'the partitions were never handed over')
+    await other.poll(50)
+  }
+  await Promise.all([stuck.close(), other.close()])
+})

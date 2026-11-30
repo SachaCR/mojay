@@ -13,6 +13,12 @@ turns that section into the section of the new version.
 
 ### Library (`mojay` crate)
 
+- **Changed: a consumer that doesn't call `poll` for 5 minutes leaves its
+  group**, like Kafka's `max.poll.interval.ms`: a watchdog thread hands its
+  partitions over to the other members, without committing. Set
+  `ConsumerConfig::max_poll_interval` to change it, or to `None` for the
+  previous behavior. A `commit` before the next `poll` fails with the new
+  `Error::RemovedFromGroup`; that `poll` joins the group again.
 - **Changed: a `poll` that receives new partitions returns right away, empty,
   without reading them.** The caller can check `take_rebalance_events()` and
   `seek` the new partitions before their first message is returned, like in
@@ -61,6 +67,8 @@ turns that section into the section of the new version.
 ### Node.js binding
 
 - **`db.deleteTopic(name)`**, and the error code `MOJAY_TOPIC_IN_USE`.
+- **Consumer option `maxPollIntervalMs`** (5 minutes by default), and the
+  error code `MOJAY_REMOVED_FROM_GROUP`.
 - **`consumer.seek`, `seekToBeginning` and `seekToEnd`**, and the error code
   `MOJAY_PARTITION_NOT_ASSIGNED`.
 - **`createTopic` option `maxMessageBytes`** (1 MiB by default).

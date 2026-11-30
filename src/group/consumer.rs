@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::config::{ConsumerConfig, StartFrom};
 use super::membership::Membership;
+use super::session::Session;
 use super::{GroupPaths, offsets, quota};
 use crate::error::{Error, Result};
 use crate::lock::{FileLock, WriteLock};
@@ -94,7 +95,7 @@ struct Subscription {
     reader: TopicReader,
 }
 
-/// A partition owned by this consumer: it holds its lock.
+/// A partition owned by this consumer. Its lock is kept by the [`Session`].
 #[derive(Debug)]
 struct OwnedPartition {
     /// Index into `Consumer::topics`.
@@ -104,7 +105,6 @@ struct OwnedPartition {
     position: u64,
     /// Last committed offset, as it is on disk.
     committed: Option<u64>,
-    _lock: FileLock,
 }
 
 /// A member of a consumer group.
@@ -115,8 +115,9 @@ struct OwnedPartition {
 /// gives up what it has in excess and takes free partitions if it is short.
 ///
 /// *At-least-once* delivery: after a crash, messages returned since the
-/// last commit are read again. A member that stops calling `poll` keeps its
-/// partitions for as long as it lives (see [`poll`](Self::poll)).
+/// last commit are read again. A member that stops calling `poll` for longer
+/// than [`ConsumerConfig::max_poll_interval`] (5 minutes by default) leaves
+/// its group, like a Kafka consumer (see [`poll`](Self::poll)).
 ///
 /// Members of the same group must subscribe to the same topics: otherwise the
 /// assignment stays correct (never two readers per partition), but is no
@@ -138,8 +139,9 @@ pub struct Consumer {
     /// Taken while writing a commit: members of the group share the
     /// offsets file of each topic.
     offsets_lock: WriteLock,
-    /// Declared after `owned`: partitions are released before leaving the group.
-    membership: Membership,
+    /// The membership and partition locks, given back if the application
+    /// stops calling `poll` (`max_poll_interval`).
+    session: Session,
 }
 
 impl Consumer {
@@ -169,9 +171,14 @@ impl Consumer {
             ));
         }
 
+        if config.max_poll_interval == Some(Duration::ZERO) {
+            return Err(Error::InvalidConfig(
+                "max_poll_interval must be positive".into(),
+            ));
+        }
         let paths = GroupPaths::open(groups_dir, group)?;
         let offsets_lock = WriteLock::open(&paths.offsets_lock())?;
-        let membership = Membership::join(&paths.dir)?;
+        let session = Session::start(Membership::join(&paths.dir)?, config.max_poll_interval)?;
         let mut consumer = Self {
             group: group.to_string(),
             paths,
@@ -183,9 +190,12 @@ impl Consumer {
             last_rebalance: None,
             last_commit: Instant::now(),
             offsets_lock,
-            membership,
+            session,
         };
+        // Like a poll: the watchdog never acts while partitions are claimed.
+        let (call, _) = consumer.session.begin(true);
         consumer.rebalance()?;
+        drop(call);
         Ok(consumer)
     }
 
@@ -307,13 +317,17 @@ impl Consumer {
     /// [`seek`](Self::seek) them if needed; the next `poll` reads them from
     /// there. This is the equivalent of Kafka's assignment callback.
     ///
-    /// `poll` is also when this member takes part in the group: there is no
-    /// background thread. At most every 200 ms, while it runs, the member
-    /// gives up its surplus partitions to newcomers and takes free ones.
-    /// A member that stops calling `poll` keeps its partitions, and a new
-    /// member gets none of them until it polls again, closes or dies. Call
-    /// `poll` regularly, even with a short timeout, or drop the consumer
-    /// when it stops reading.
+    /// `poll` is also when this member takes part in the group: at most every
+    /// 200 ms, while it runs, the member gives up its surplus partitions to
+    /// newcomers and takes free ones. Call `poll` regularly, even with a
+    /// short timeout, or drop the consumer when it stops reading.
+    ///
+    /// A member that does not call `poll` for longer than
+    /// [`ConsumerConfig::max_poll_interval`] leaves its group: a watchdog
+    /// thread hands its partitions over, without committing, as Kafka does
+    /// after `max.poll.interval.ms`. The next `poll` returns
+    /// [`RebalanceEvent::Revoked`] events for them, joins the group again,
+    /// and shares the partitions anew.
     ///
     /// # Errors
     ///
@@ -321,6 +335,10 @@ impl Consumer {
     /// - [`Error::Io`] on a file system error, including an automatic
     ///   commit that fails.
     pub fn poll(&mut self, timeout: Duration) -> Result<Vec<ConsumerRecord>> {
+        let (_call, left) = self.session.begin(true);
+        if left {
+            self.rejoin()?;
+        }
         self.auto_commit_if_due()?;
         let deadline = Instant::now() + timeout;
         let mut wait = MIN_WAIT;
@@ -358,9 +376,22 @@ impl Consumer {
     ///
     /// # Errors
     ///
+    /// - [`Error::RemovedFromGroup`] if the consumer left its group (no
+    ///   `poll` within `max_poll_interval`) and has not polled since: its
+    ///   partitions belong to other members. Nothing is committed.
     /// - [`Error::Corrupt`] if the group's offsets file is damaged.
     /// - [`Error::Io`] on a file system error.
     pub fn commit(&mut self) -> Result<()> {
+        let (_call, left) = self.session.begin(false);
+        if left {
+            return Err(Error::RemovedFromGroup(self.group.clone()));
+        }
+        self.commit_pending()
+    }
+
+    /// Commits the positions that changed since the last commit. Inside
+    /// `poll`, or under a `commit` call: the member is still in its group.
+    fn commit_pending(&mut self) -> Result<()> {
         let pending: Vec<usize> = (0..self.owned.len())
             .filter(|&i| self.owned[i].committed != Some(self.owned[i].position))
             .collect();
@@ -397,9 +428,25 @@ impl Consumer {
 
     fn auto_commit_if_due(&mut self) -> Result<()> {
         match self.config.auto_commit {
-            Some(every) if self.last_commit.elapsed() >= every => self.commit(),
+            Some(every) if self.last_commit.elapsed() >= every => self.commit_pending(),
             _ => Ok(()),
         }
+    }
+
+    /// After leaving the group (no `poll` for `max_poll_interval`): every
+    /// partition was handed over, without a commit. Joins as a new member,
+    /// and rebalances at once.
+    fn rejoin(&mut self) -> Result<()> {
+        for owned in std::mem::take(&mut self.owned) {
+            self.events.push(RebalanceEvent::Revoked {
+                topic: self.topics[owned.topic].name.clone(),
+                partition: owned.partition,
+            });
+        }
+        self.next_to_serve = 0;
+        self.session.rejoin(Membership::join(&self.paths.dir)?);
+        self.last_rebalance = None;
+        Ok(())
     }
 
     fn rebalance_is_due(&self) -> bool {
@@ -412,10 +459,13 @@ impl Consumer {
     /// Returns whether partitions were assigned.
     fn rebalance(&mut self) -> Result<bool> {
         self.last_rebalance = Some(Instant::now());
-        let members = self.membership.living_members()?;
+        // Left the group: `poll` joins it again before rebalancing.
+        let Some((members, id)) = self.session.members()? else {
+            return Ok(false);
+        };
         let rank = members
             .iter()
-            .position(|m| m == self.membership.id())
+            .position(|m| *m == id)
             .unwrap_or(members.len());
         let all = self.all_partitions();
         let quota = quota::quota(all.len(), members.len(), rank);
@@ -461,7 +511,7 @@ impl Consumer {
                 topic: self.topics[owned.topic].name.clone(),
                 partition: owned.partition,
             });
-            // The lock is released here, by dropping `owned`.
+            self.session.release((owned.topic, owned.partition));
         }
         Ok(())
     }
@@ -498,8 +548,8 @@ impl Consumer {
             partition,
             position,
             committed,
-            _lock: lock,
         });
+        self.session.hold((topic, partition), lock);
         Ok(true)
     }
 

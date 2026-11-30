@@ -199,7 +199,14 @@ flowchart LR
 
 **Partitions reçues pendant un `poll`** : un `poll` dont le rebalance prend de nouvelles partitions revient aussitôt, vide, sans rien lire. L'application voit les `Assigned`, peut faire un `seek` (par exemple vers des offsets qu'elle stocke elle-même), et le `poll` suivant les lit depuis là. C'est l'équivalent du callback d'assignation de Kafka, appelé dans `poll` avant toute lecture. Les partitions prises à l'ouverture du consumer peuvent déjà être positionnées avant le premier `poll`.
 
-**Limites** : un membre qui n'appelle plus `poll` garde ses partitions tant qu'il vit (pas de délai d'expiration). Les membres d'un groupe doivent s'abonner aux mêmes topics : sinon la répartition reste sûre (jamais deux lecteurs par partition) mais n'est plus équilibrée.
+**Membre bloqué** (`max_poll_interval`, comme `max.poll.interval.ms` dans Kafka) : un membre dont l'application n'appelle plus `poll` depuis plus de `max_poll_interval` (5 minutes par défaut ; le temps passé *dans* `poll` ne compte pas, un `commit` ne remet pas le compteur à zéro) quitte son groupe de lui-même : il relâche le verrou de ses partitions puis son fichier de membre, et les autres les prennent à leur `poll` suivant.
+
+- **Pourquoi un thread** : un autre processus ne peut pas prendre la partition d'un membre bloqué, car l'OS ne laisse jamais voler un `flock`. Le membre la rend donc lui-même, depuis un thread de surveillance qui tourne pendant que le code de l'application est bloqué, comme le thread de heartbeat des clients Kafka. Il dort sur un `Condvar` jusqu'à l'échéance. Le verrou des partitions et l'adhésion sont partagés avec lui derrière un `Mutex` ; il n'agit jamais pendant un `poll`, un `commit` ou l'ouverture.
+- **Aucun commit en partant**, même en commit automatique : l'application traite peut-être encore les messages du dernier `poll`, et les commiter pourrait les perdre. Les nouveaux propriétaires reprennent au dernier commit (at-least-once), comme dans Kafka.
+- **Retour** : le `poll` suivant rend des `Revoked` pour toutes les partitions perdues, rejoint le groupe comme un nouveau membre, et reprend sa part. Un `commit` entre-temps échoue (`Error::RemovedFromGroup`, le `CommitFailedException` de Kafka) sans rien écrire ; la fermeture ne commite pas non plus.
+- **Limite** : un processus figé (arrêté, dans un débogueur) ne rend rien, car son thread est figé aussi. `None` désactive la surveillance : le membre garde alors ses partitions tant qu'il vit.
+
+**Limites** : les membres d'un groupe doivent s'abonner aux mêmes topics : sinon la répartition reste sûre (jamais deux lecteurs par partition) mais n'est plus équilibrée.
 
 **Inscription sans course** : un nouveau membre crée son fichier sous un nom temporaire, le verrouille, puis le renomme dans `members/`. Le verrou suit l'inode, donc personne ne voit jamais ce fichier sans verrou et ne le prend pour celui d'un membre mort.
 
@@ -278,7 +285,7 @@ loop {
 - **Inspection** : `mojay::inspect::dump_segment` lit un segment brut, sans rien réparer, et rapporte une éventuelle fin illisible au lieu d'échouer.
 - **Rebalance** : `consumer.take_rebalance_events()` rend les partitions reçues et cédées ; `consumer.assignment()` donne les partitions possédées.
 - **Position** : `consumer.seek`, `seek_to_beginning`, `seek_to_end` ; `db.reset_offsets` et `db.preview_offset_reset` pour un groupe arrêté (voir « Déplacer la position d'un consumer »).
-- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`, `TopicInUse`, `PartitionNotAssigned`, `GroupActive`.
+- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`, `TopicInUse`, `PartitionNotAssigned`, `GroupActive`, `RemovedFromGroup`.
 - **API async** (feature `async`) : `AsyncProducer::open(&db, topic)` et `AsyncConsumer::open(&db, group, topics, config)`, puis les mêmes méthodes que la version synchrone, en `async`. Chacun possède un `Producer` ou un `Consumer` synchrone sur un thread dédié, qui exécute les appels dans l'ordre : aucune I/O, aucun verrou, aucun `fsync` ni l'attente de `poll` ne bloque un thread du runtime. Seuls les canaux de tokio (feature `sync`) sont utilisés : la bibliothèque ne démarre aucun runtime, et marche avec n'importe lequel. `close().await` attend la libération des verrous ; un simple `drop` ferme en arrière-plan, sur le thread dédié. `Error::WorkerStopped` signale un thread dédié arrêté par un panic ; la variante existe même sans la feature, pour qu'activer celle-ci ne casse jamais un `match` ailleurs (les features Cargo doivent rester additives).
 
 ```rust
@@ -388,6 +395,7 @@ Après la V1, par ordre de fidélité à Kafka : ✅ positionnement d'un consume
 | Âge d'un segment | Date de sa dernière écriture sur le disque, pas les timestamps des producteurs |
 | Commit d'une partition cédée | Seulement en commit automatique ; en manuel, relecture depuis le dernier commit plutôt qu'un risque de perte |
 | Notification des rebalances | `take_rebalance_events()` plutôt que des callbacks |
+| Membre qui n'appelle plus `poll` | Quitte son groupe après `max_poll_interval` (5 min par défaut, comme Kafka), grâce à un thread de surveillance par consumer, sans commit : un autre processus ne peut pas voler un `flock` |
 | `seek` au-delà de la fin | Refusé (`OffsetOutOfRange`) plutôt que d'attendre que l'offset existe : une erreur visible tout de suite vaut mieux qu'un consumer qui ne reçoit plus rien |
 | Partitions reçues pendant un `poll` | Le `poll` revient vide, avant de les lire, pour permettre un `seek` : l'équivalent du callback d'assignation de Kafka, sans callback |
 | Remise à zéro des offsets | Groupe arrêté seulement (`GroupActive`), et aperçu par défaut dans la CLI (`--execute` pour appliquer), comme l'outil de Kafka |
