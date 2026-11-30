@@ -14,7 +14,9 @@ use std::thread;
 use std::time::Duration;
 
 use common::{config, message, new_db, spawn_child};
-use mojay::{ConsumerConfig, Db, Error, FsyncPolicy, OffsetChange, ResetTo};
+use std::time::Instant;
+
+use mojay::{ConsumerConfig, Db, Error, FsyncPolicy, OffsetChange, RebalanceEvent, ResetTo};
 
 /// Messages in the single partition of topic "t".
 const COUNT: u64 = 10;
@@ -173,6 +175,109 @@ fn async_seek_takes_effect_before_the_next_poll() {
             Err(Error::PartitionNotAssigned { .. })
         ));
         consumer.close().await.unwrap();
+    });
+}
+
+/// Longer than the delay between two rebalances of a member (200 ms).
+const REBALANCE_DUE: Duration = Duration::from_millis(250);
+
+/// Topic "t2": 2 partitions holding `COUNT` messages each.
+fn two_partitions(db: &Db) {
+    db.create_topic("t2", config(2, 1 << 20, FsyncPolicy::Never))
+        .unwrap();
+    let mut producer = db.producer("t2").unwrap();
+    for i in 0..COUNT {
+        producer.send_to(0, &message(i)).unwrap();
+        producer.send_to(1, &message(i)).unwrap();
+    }
+}
+
+/// Member `a` owns both partitions of "t2" and member `b` none, then `a`
+/// hands partition 1 over: `b`'s next rebalance takes it.
+fn hand_partition_1_over(db: &Db) -> (mojay::Consumer, mojay::Consumer) {
+    let mut a = db
+        .consumer("g", &["t2"], ConsumerConfig::default())
+        .unwrap();
+    let b = db
+        .consumer("g", &["t2"], ConsumerConfig::default())
+        .unwrap();
+    assert_eq!(a.assignment().len(), 2);
+    assert!(b.assignment().is_empty(), "a holds both partitions");
+    thread::sleep(REBALANCE_DUE);
+    a.poll(Duration::ZERO).unwrap();
+    assert_eq!(a.assignment(), vec![("t2".to_string(), 0)]);
+    thread::sleep(REBALANCE_DUE);
+    (a, b)
+}
+
+#[test]
+fn a_poll_that_receives_partitions_returns_before_reading_them() {
+    let (_dir, db) = new_db();
+    two_partitions(&db);
+    let (_a, mut b) = hand_partition_1_over(&db);
+
+    // Messages are waiting on partition 1, yet this poll returns at once,
+    // empty: the consumer can seek the new partition first.
+    let started = Instant::now();
+    assert!(b.poll(Duration::from_secs(10)).unwrap().is_empty());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "returned at once"
+    );
+    assert_eq!(
+        b.take_rebalance_events(),
+        vec![RebalanceEvent::Assigned {
+            topic: "t2".to_string(),
+            partition: 1
+        }]
+    );
+
+    b.seek("t2", 1, 7).unwrap();
+    let records = b.poll(POLL).unwrap();
+    assert_eq!(
+        records.first().map(|r| (r.partition, r.offset)),
+        Some((1, 7))
+    );
+}
+
+#[cfg(feature = "async")]
+#[test]
+fn an_async_poll_that_receives_partitions_returns_before_reading_them() {
+    let (_dir, db) = new_db();
+    two_partitions(&db);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let mut a = db
+            .consumer("g", &["t2"], ConsumerConfig::default())
+            .unwrap();
+        let mut b = mojay::AsyncConsumer::open(&db, "g", &["t2"], ConsumerConfig::default())
+            .await
+            .unwrap();
+        assert!(
+            b.assignment().await.unwrap().is_empty(),
+            "a holds both partitions"
+        );
+        thread::sleep(REBALANCE_DUE);
+        a.poll(Duration::ZERO).unwrap();
+        thread::sleep(REBALANCE_DUE);
+
+        let started = Instant::now();
+        assert!(b.poll(Duration::from_secs(10)).await.unwrap().is_empty());
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "returned at once"
+        );
+        assert_eq!(b.assignment().await.unwrap(), vec![("t2".to_string(), 1)]);
+        b.seek("t2", 1, 7).await.unwrap();
+        let records = b.poll(POLL).await.unwrap();
+        assert_eq!(
+            records.first().map(|r| (r.partition, r.offset)),
+            Some((1, 7))
+        );
+        b.close().await.unwrap();
     });
 }
 

@@ -194,7 +194,7 @@ depends on your client library.
 | `consumer.commit()` | Commit the consumer's offsets |
 | `consumer.seek(topic, partition, offset)`, `seek_to_beginning`, `seek_to_end` | `seek`, `seekToBeginning`, `seekToEnd` |
 | `db.reset_offsets(group, topic, partition, to)`, `mojay reset-offsets` | `kafka-consumer-groups --reset-offsets` |
-| `take_rebalance_events()` | A rebalance listener (callbacks) |
+| `take_rebalance_events()` after a `poll` (a `poll` that receives partitions returns before reading them) | A rebalance listener (callbacks), called inside `poll` |
 
 **Two defaults differ, so set them explicitly in the Kafka adapter:**
 

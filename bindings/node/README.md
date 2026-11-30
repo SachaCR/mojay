@@ -100,7 +100,7 @@ in order. Without a `value`, the message is a tombstone.
 
 | Method | Purpose |
 | --- | --- |
-| `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. `Promise<ConsumerRecord[]>`, empty if nothing arrived in time. |
+| `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. `Promise<ConsumerRecord[]>`, empty if nothing arrived in time. A `poll` that receives new partitions returns at once, empty, so you can `seek` them (see `rebalanceEvents()`) before their first message. |
 | `commit()` | Commits the position of each owned partition. |
 | `seek(topic, partition, offset)` | Moves the position of an owned partition: the next `poll` starts at `offset`. Nothing is saved before the next commit. |
 | `seekToBeginning(topic, partition)`, `seekToEnd(topic, partition)` | The same, to the first available offset or to the end (only new messages). |
