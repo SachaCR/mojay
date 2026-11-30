@@ -54,7 +54,7 @@ impl From<String> for CliError {
     }
 }
 
-pub type CliResult = Result<(), CliError>;
+pub type CliResult<T = ()> = Result<T, CliError>;
 
 /// Open a data directory that must already exist. Only `create-topic`
 /// creates one: a typo must not create an empty directory elsewhere.

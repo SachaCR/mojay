@@ -76,17 +76,24 @@ topic "events" created (4 partitions)
 ### `delete-topic`
 
 ```bash
-mojay delete-topic <name>
+mojay delete-topic <name> [--yes]
 ```
 
 Deletes the topic, its messages and the offsets every group committed for it.
-It is refused while a producer, a reader or a consumer, in any process, has the
-topic open: stop them first. There is no confirmation and no undo.
+There is no undo, so it asks first; the default answer is no:
 
 ```console
 $ mojay delete-topic events
+Delete topic "events" and all its messages? This cannot be undone. [y/N] y
 topic "events" deleted
 ```
+
+| Option | Effect |
+| --- | --- |
+| `-y`, `--yes` | Delete without asking. Required when no one can answer: without a terminal (a script, CI), the command refuses instead of asking. |
+
+It is refused while a producer, a reader or a consumer, in any process, has the
+topic open: stop them first.
 
 ### `topics`
 
