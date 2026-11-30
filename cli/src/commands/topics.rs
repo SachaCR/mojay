@@ -1,6 +1,6 @@
 //! `mojay create-topic`, `mojay delete-topic` and `mojay topics`.
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::Path;
 use std::time::Duration;
 
@@ -55,10 +55,72 @@ pub fn create(data: &Path, args: CreateArgs, out: &mut impl Write) -> CliResult 
     Ok(())
 }
 
-pub fn delete(data: &Path, name: &str, out: &mut impl Write) -> CliResult {
-    open_existing(data)?.delete_topic(name)?;
+#[derive(Debug, clap::Args)]
+pub struct DeleteArgs {
+    /// The topic to delete.
+    pub name: String,
+    /// Delete without asking for confirmation. Required when no one can
+    /// answer (no terminal: scripts, CI).
+    #[arg(long, short)]
+    pub yes: bool,
+}
+
+/// Where the confirmation of a deletion comes from, without `--yes`.
+pub enum Confirmation<'a> {
+    /// A terminal: ask the question on `prompt`, read the answer from `input`.
+    Ask {
+        input: &'a mut dyn BufRead,
+        prompt: &'a mut dyn Write,
+    },
+    /// No terminal: no one can answer.
+    Unavailable,
+}
+
+pub fn delete(
+    data: &Path,
+    args: DeleteArgs,
+    confirmation: Confirmation<'_>,
+    out: &mut impl Write,
+) -> CliResult {
+    let db = open_existing(data)?;
+    let name = &args.name;
+    // Not worth a question if there is nothing to delete.
+    if !db.list_topics()?.contains(name) {
+        return Err(mojay::Error::UnknownTopic(name.clone()).into());
+    }
+    if !args.yes {
+        let question =
+            format!("Delete topic \"{name}\" and all its messages? This cannot be undone.");
+        let confirmed = match confirmation {
+            Confirmation::Ask { input, prompt } => confirm(&question, input, prompt)?,
+            Confirmation::Unavailable => {
+                return Err(format!(
+                    "deleting topic \"{name}\" cannot be undone: add --yes to confirm"
+                )
+                .into());
+            }
+        };
+        if !confirmed {
+            writeln!(out, "topic \"{name}\" kept")?;
+            return Ok(());
+        }
+    }
+    db.delete_topic(name)?;
     writeln!(out, "topic \"{name}\" deleted")?;
     Ok(())
+}
+
+/// Asks a yes/no question, "no" by default: only "y" or "yes" (any case)
+/// confirms. An empty line or the end of the input means no.
+fn confirm(question: &str, input: &mut dyn BufRead, prompt: &mut dyn Write) -> CliResult<bool> {
+    write!(prompt, "{question} [y/N] ")?;
+    prompt.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
 }
 
 pub fn list(data: &Path, out: &mut impl Write) -> CliResult {
@@ -66,4 +128,26 @@ pub fn list(data: &Path, out: &mut impl Write) -> CliResult {
         writeln!(out, "{name}")?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirm;
+
+    fn answer(input: &str) -> bool {
+        let mut prompt = Vec::new();
+        let confirmed = confirm("Delete?", &mut input.as_bytes(), &mut prompt).unwrap();
+        assert_eq!(String::from_utf8(prompt).unwrap(), "Delete? [y/N] ");
+        confirmed
+    }
+
+    #[test]
+    fn only_yes_confirms() {
+        for yes in ["y\n", "Y\n", "yes\n", "YES\n", "  y  \n"] {
+            assert!(answer(yes), "{yes:?}");
+        }
+        for no in ["\n", "", "n\n", "no\n", "yep\n", "oui\n"] {
+            assert!(!answer(no), "{no:?}");
+        }
+    }
 }

@@ -28,7 +28,9 @@ turns that section into the section of the new version.
 
 ### Command line
 
-- **`mojay delete-topic <name>`**.
+- **`mojay delete-topic <name>`**. It asks for confirmation (the default
+  answer is no); `--yes` skips the question, and is required without a
+  terminal (scripts, CI).
 
 ### Node.js binding
 

@@ -272,15 +272,36 @@ fn delete_topic_removes_it_and_is_refused_while_in_use() {
     ok_with_input(dir.path(), &["produce", "orders"], "a\nb\n");
 
     let reader = Db::open(dir.path()).unwrap().reader("orders").unwrap();
-    let error = fails(dir.path(), &["delete-topic", "orders"]);
+    let error = fails(dir.path(), &["delete-topic", "orders", "--yes"]);
     assert!(error.contains("in use"), "{error}");
     drop(reader);
 
     assert_eq!(
-        ok(dir.path(), &["delete-topic", "orders"]),
+        ok(dir.path(), &["delete-topic", "orders", "--yes"]),
         "topic \"orders\" deleted\n"
     );
     assert_eq!(ok(dir.path(), &["topics"]), "");
+    let error = fails(dir.path(), &["delete-topic", "orders", "--yes"]);
+    assert!(error.contains("does not exist"), "{error}");
+}
+
+#[test]
+fn delete_topic_needs_yes_when_no_one_can_answer() {
+    // The tests run without a terminal, like a script or CI: nobody can
+    // answer the question, so it is not asked.
+    let dir = data_with_topic("1");
+    let error = fails(dir.path(), &["delete-topic", "orders"]);
+    assert!(error.contains("add --yes"), "{error}");
+    // Even with "y" piped in: only a terminal can confirm.
+    let output = mojay(dir.path(), &["delete-topic", "orders"], "y\n");
+    assert!(!output.status.success());
+    assert_eq!(ok(dir.path(), &["topics"]), "orders\n", "nothing deleted");
+
+    assert_eq!(
+        ok(dir.path(), &["delete-topic", "orders", "-y"]),
+        "topic \"orders\" deleted\n"
+    );
+    // An unknown topic is reported first, without mentioning --yes.
     let error = fails(dir.path(), &["delete-topic", "orders"]);
     assert!(error.contains("does not exist"), "{error}");
 }
