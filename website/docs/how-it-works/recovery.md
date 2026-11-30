@@ -43,7 +43,7 @@ A record that was completely written before the crash passes every check, so it 
 
 ## Readers never modify anything
 
-A reader (`TopicReader`, or a consumer) takes no lock and never writes to a segment or an index. It cannot repair, so it relies on the read limit instead:
+A reader (`TopicReader`, or a consumer) never waits for a lock and never writes to a segment or an index. It cannot repair, so it relies on the read limit instead:
 
 - **Before the read limit**, every record is complete and, with `fsync = always`, on disk. An unreadable record there is an error (`Error::Corrupt`).
 - **At or after the read limit**, a writer may be writing right now. An incomplete record there is normal, and the reader simply stops.

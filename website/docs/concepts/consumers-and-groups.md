@@ -187,7 +187,7 @@ for partition in 0..reader.partitions() {
 | `read_limit(partition)` | The first offset not yet readable. |
 | `read(partition, offset, max_bytes)` | The messages from `offset`, up to about `max_bytes` and never beyond the read limit. At least one message if one is readable. Reading at the read limit returns an empty list. |
 
-A reader takes no lock and modifies nothing: you can open as many as you want,
+A reader never waits for a lock and modifies nothing: you can open as many as you want,
 in any process, while producers write. It has no position of its own and
 commits nothing; you track offsets yourself. `read` returns
 `Error::OffsetOutOfRange` for an offset before the start of the partition (for

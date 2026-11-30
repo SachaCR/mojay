@@ -150,6 +150,31 @@ db.create_topic("events", config)?;
 An invalid configuration (0 partitions, a segment size of 16 bytes or less or
 close to 4 GiB, an `Interval` of zero…) is rejected with `Error::InvalidConfig`.
 
+## Deleting a topic
+
+`db.delete_topic(name)` (`mojay delete-topic`, `db.deleteTopic()` in Node.js)
+deletes a topic: its messages, and the offsets every group committed for it. A
+topic recreated under the same name starts empty, and groups read it according
+to their `start_from`, instead of resuming at the old offsets.
+
+```rust
+db.delete_topic("orders")?;
+```
+
+Deletion is **refused** with `Error::TopicInUse` (`MOJAY_TOPIC_IN_USE`) while a
+producer, a reader or a consumer has the topic open, in this process or
+another: close them first. Nothing is deleted then. Deleting files under a
+running producer would lose its messages without any error, since it would
+keep writing to deleted files. A process that crashed holds nothing: its
+topics can be deleted.
+
+The topic disappears at once: it is renamed out of the way, then its files are
+removed. If a crash interrupts a deletion, the next topic creation or deletion
+finishes it first. See [On-disk layout](../how-it-works/on-disk-layout.md).
+
+Topics created by Mojay 0.1.x (topic format 2) can't be opened by newer
+versions, but they can be deleted, then recreated.
+
 ## Names
 
 Topic names and group names follow the same rules, so that they are usable as

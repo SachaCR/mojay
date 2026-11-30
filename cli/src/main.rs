@@ -36,6 +36,12 @@ struct Cli {
 enum Command {
     /// Create a topic (and the data directory if it does not exist).
     CreateTopic(commands::topics::CreateArgs),
+    /// Delete a topic, its messages and the offsets groups committed for it.
+    /// Refused while a producer, reader or consumer has it open.
+    DeleteTopic {
+        /// The topic to delete.
+        name: String,
+    },
     /// List topics.
     Topics,
     /// Describe a topic: configuration, partitions, segments, group offsets.
@@ -69,6 +75,7 @@ fn run(cli: Cli, out: &mut impl Write) -> CliResult {
     let data = &cli.data;
     match cli.command {
         Command::CreateTopic(args) => commands::topics::create(data, args, out),
+        Command::DeleteTopic { name } => commands::topics::delete(data, &name, out),
         Command::Topics => commands::topics::list(data, out),
         Command::Describe { topic } => commands::describe::run(data, &topic, out),
         Command::Produce(args) => commands::produce::run(data, args, io::stdin().lock(), out),

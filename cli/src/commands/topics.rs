@@ -1,4 +1,4 @@
-//! `mojay create-topic` and `mojay topics`.
+//! `mojay create-topic`, `mojay delete-topic` and `mojay topics`.
 
 use std::io::Write;
 use std::path::Path;
@@ -52,6 +52,12 @@ pub fn create(data: &Path, args: CreateArgs, out: &mut impl Write) -> CliResult 
         args.partitions,
         if args.partitions > 1 { "s" } else { "" }
     )?;
+    Ok(())
+}
+
+pub fn delete(data: &Path, name: &str, out: &mut impl Write) -> CliResult {
+    open_existing(data)?.delete_topic(name)?;
+    writeln!(out, "topic \"{name}\" deleted")?;
     Ok(())
 }
 

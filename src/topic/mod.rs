@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! topics/<topic>/
-//!   meta.toml          # number of partitions and log configuration
+//!   meta.toml          # format, number of partitions and log configuration
+//!   topic.lock         # shared flock held by each open producer and reader
 //!   partitions.state   # per partition: read limit and writer state, shared via mmap
 //!   p0/ p1/ ...        # one PartitionLog per partition
 //!     write.lock       # flock taken by a writer while it writes a batch
@@ -12,7 +13,10 @@
 //!
 //! - [`Producer`]: a writer. Any number of them, in any process: they take
 //!   turns on each partition through its write lock.
-//! - [`TopicReader`]: a reader, lock-free, as many as you like.
+//! - [`TopicReader`]: a reader that never waits for a lock, as many as you like.
+//!
+//! Both hold a shared lock on `topic.lock` while they are open: deleting a
+//! topic takes it exclusively, so it is refused while the topic is in use.
 
 mod background_sync;
 mod describe;
@@ -31,17 +35,26 @@ pub use reader::TopicReader;
 
 use crate::durable::{sync_dir, write_atomic};
 use crate::error::{Error, Result, corrupt};
+use crate::lock::{FileLock, SharedLock, WriteLock};
 use crate::log::{FsyncPolicy, LogConfig, Retention};
 use crate::meta::{self, Meta, Value};
 use crate::partition_state;
 
 const META_FILE: &str = "meta.toml";
+/// In the topics directory: held while creating or deleting a topic. Its
+/// name starts with ".", which no topic name can.
+const ADMIN_LOCK_FILE: &str = ".admin.lock";
+/// Prefix of a topic directory being deleted (renamed before removal).
+const DELETING_PREFIX: &str = ".deleting-";
 const STATE_FILE: &str = "partitions.state";
 const WRITE_LOCK_FILE: &str = "write.lock";
 /// Taken by `Always` producers while flushing to disk (group commit).
 const FLUSH_LOCK_FILE: &str = "flush.lock";
-/// Version 2: several writers per topic, `partitions.state` instead of `read_limits`.
-const META_FORMAT_VERSION: u64 = 2;
+/// Shared by each open producer and reader; exclusive to delete the topic.
+pub(crate) const USE_LOCK_FILE: &str = "topic.lock";
+/// Version 3: `topic.lock`. Version 2: several writers per topic,
+/// `partitions.state` instead of `read_limits`.
+const META_FORMAT_VERSION: u64 = 3;
 const MAX_PARTITIONS: u32 = 10_000;
 /// Same as Kafka: beyond this, some file systems reject the name.
 const MAX_NAME_LEN: usize = 249;
@@ -103,6 +116,99 @@ pub(crate) fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The lock that serializes creations and deletions of topics, in all
+/// processes. Take it with [`WriteLock::acquire`]: each holds it a few
+/// milliseconds.
+pub(crate) fn admin_lock(topics_dir: &Path) -> Result<WriteLock> {
+    WriteLock::open(&topics_dir.join(ADMIN_LOCK_FILE))
+}
+
+/// A topic renamed out of the way, its files not yet removed.
+#[derive(Debug)]
+pub(crate) struct Deletion {
+    topic: String,
+    dir: PathBuf,
+}
+
+impl Deletion {
+    /// The name of the deleted topic.
+    pub(crate) fn topic(&self) -> &str {
+        &self.topic
+    }
+
+    /// Removes the renamed directory and everything in it.
+    pub(crate) fn finish(self) -> Result<()> {
+        match fs::remove_dir_all(&self.dir) {
+            Ok(()) => Ok(()),
+            // Finished by another process meanwhile.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+/// Makes a topic disappear: refused while it is in use, then renamed to a
+/// `.deleting-*` directory, ignored by the listing. Its name is free again.
+///
+/// Call under the [`admin_lock`]. The caller removes what refers to the topic
+/// (committed offsets), then calls [`Deletion::finish`].
+pub(crate) fn begin_delete(topics_dir: &Path, name: &str) -> Result<Deletion> {
+    validate_name(name)?;
+    let dir = topics_dir.join(name);
+    if !dir.is_dir() {
+        return Err(Error::UnknownTopic(name.to_string()));
+    }
+    // Created if missing: a topic of an older format has none.
+    let Some(_exclusive) = FileLock::try_exclusive(&dir.join(USE_LOCK_FILE))? else {
+        return Err(Error::TopicInUse(name.to_string()));
+    };
+    let deleting = topics_dir.join(format!(
+        "{DELETING_PREFIX}{name}-{}-{}",
+        std::process::id(),
+        unique_nanos()
+    ));
+    fs::rename(&dir, &deleting)?;
+    sync_dir(topics_dir)?;
+    Ok(Deletion {
+        topic: name.to_string(),
+        dir: deleting,
+    })
+}
+
+/// The deletions interrupted by a crash, after their rename: they still have
+/// to be finished. Call under the [`admin_lock`].
+pub(crate) fn interrupted_deletions(topics_dir: &Path) -> Result<Vec<Deletion>> {
+    let mut deletions = Vec::new();
+    for entry in fs::read_dir(topics_dir)? {
+        let entry = entry?;
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        // `.deleting-<topic>-<pid>-<nanos>`: the topic name may contain "-".
+        let Some(rest) = file_name.strip_prefix(DELETING_PREFIX) else {
+            continue;
+        };
+        let mut parts = rest.rsplitn(3, '-');
+        let (Some(_nanos), Some(_pid), Some(topic)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if validate_name(topic).is_ok() && entry.file_type()?.is_dir() {
+            deletions.push(Deletion {
+                topic: topic.to_string(),
+                dir: entry.path(),
+            });
+        }
+    }
+    Ok(deletions)
+}
+
+fn unique_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
 /// Creates a topic atomically: it appears complete, or not at all.
 ///
 /// Everything is prepared in a temporary directory, made durable, then renamed.
@@ -114,10 +220,11 @@ pub(crate) fn create(topics_dir: &Path, name: &str, config: &TopicConfig) -> Res
         return Err(Error::TopicExists(name.to_string()));
     }
 
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let tmp = topics_dir.join(format!(".creating-{name}-{}-{nanos}", std::process::id()));
+    let tmp = topics_dir.join(format!(
+        ".creating-{name}-{}-{}",
+        std::process::id(),
+        unique_nanos()
+    ));
     let result = prepare(&tmp, config).and_then(|()| match fs::rename(&tmp, &final_dir) {
         Ok(()) => sync_dir(topics_dir),
         // Another process created the same topic in the meantime.
@@ -137,6 +244,7 @@ pub(crate) fn create(topics_dir: &Path, name: &str, config: &TopicConfig) -> Res
 fn prepare(dir: &Path, config: &TopicConfig) -> Result<()> {
     fs::create_dir(dir)?;
     write_atomic(&dir.join(META_FILE), encode_config(config).as_bytes())?;
+    fs::File::create(dir.join(USE_LOCK_FILE))?;
     partition_state::create(&dir.join(STATE_FILE), config.partitions)?;
     for partition in 0..config.partitions {
         fs::create_dir(partition_dir(dir, partition))?;
@@ -176,6 +284,21 @@ fn encode_config(config: &TopicConfig) -> String {
     meta::format("Mojay topic metadata. Do not edit by hand.", &entries)
 }
 
+/// Marks the topic as in use for as long as the lock lives: it cannot be
+/// deleted meanwhile.
+///
+/// A topic being deleted, or already deleted, is unknown. A topic of an older
+/// format has no `topic.lock`: its format is reported instead.
+fn lock_in_use(topic_dir: &Path, name: &str) -> Result<SharedLock> {
+    match SharedLock::try_shared(&topic_dir.join(USE_LOCK_FILE))? {
+        Some(lock) => Ok(lock),
+        None => match load_config(topic_dir) {
+            Err(error @ Error::Corrupt { .. }) => Err(error),
+            _ => Err(Error::UnknownTopic(name.to_string())),
+        },
+    }
+}
+
 /// Reads the configuration of an existing topic.
 fn load_config(topic_dir: &Path) -> Result<TopicConfig> {
     let path = topic_dir.join(META_FILE);
@@ -197,6 +320,14 @@ fn load_config(topic_dir: &Path) -> Result<TopicConfig> {
         return Err(corrupt(
             &path,
             "topic created by an older Mojay (format version 1, single writer): recreate it",
+        ));
+    }
+    if version == 2 {
+        // No migration either: an older Mojay could still use a v2 topic
+        // without taking `topic.lock`. It can be deleted, then recreated.
+        return Err(corrupt(
+            &path,
+            "topic created by an older Mojay (format version 2, no topic.lock): delete and recreate it",
         ));
     }
     if version != META_FORMAT_VERSION {

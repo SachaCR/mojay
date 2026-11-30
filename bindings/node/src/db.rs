@@ -75,6 +75,14 @@ impl Db {
         to_js(&env, self.inner.create_topic(&name, config))
     }
 
+    /// Deletes a topic, its messages and the offsets every group committed
+    /// for it. Fails with `MOJAY_TOPIC_IN_USE` while a producer or consumer
+    /// (in this process or another) has it open: `close()` them first.
+    #[napi]
+    pub fn delete_topic(&self, env: Env, name: String) -> napi::Result<()> {
+        to_js(&env, self.inner.delete_topic(&name))
+    }
+
     /// The topic names, sorted.
     #[napi]
     pub fn list_topics(&self, env: Env) -> napi::Result<Vec<String>> {

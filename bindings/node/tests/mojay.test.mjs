@@ -292,3 +292,32 @@ test('two Node processes share a group', async (t) => {
   }
   assert.equal(seen.size, 2000)
 })
+
+test('deleteTopic is refused while the topic is open, then frees its name', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('orders', { partitions: 2 })
+  const producer = db.producer('orders')
+  await producer.send({ value: 'old' })
+  throwsWithCode(() => db.deleteTopic('orders'), 'MOJAY_TOPIC_IN_USE')
+  await producer.close()
+
+  const consumer = db.consumer('billing', ['orders'])
+  assert.equal((await pollExactly(consumer, 1)).length, 1)
+  await consumer.commit()
+  throwsWithCode(() => db.deleteTopic('orders'), 'MOJAY_TOPIC_IN_USE')
+  await consumer.close()
+
+  db.deleteTopic('orders')
+  assert.deepEqual(db.listTopics(), [])
+  throwsWithCode(() => db.deleteTopic('orders'), 'MOJAY_UNKNOWN_TOPIC')
+
+  // Recreated: the group reads it from the start, not from its old offsets.
+  db.createTopic('orders', { partitions: 2 })
+  const again = db.producer('orders')
+  await again.send({ value: 'new' })
+  await again.close()
+  const reader = db.consumer('billing', ['orders'])
+  const [record] = await pollExactly(reader, 1)
+  assert.equal(record.value.toString(), 'new')
+  await reader.close()
+})

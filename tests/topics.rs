@@ -186,7 +186,7 @@ fn topic_from_the_single_writer_format_is_refused() {
     let text = fs::read_to_string(&meta).unwrap();
     fs::write(
         &meta,
-        text.replace("format_version = 2", "format_version = 1"),
+        text.replace("format_version = 3", "format_version = 1"),
     )
     .unwrap();
 

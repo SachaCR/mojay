@@ -15,8 +15,10 @@ A Mojay data folder is the equivalent of an SQLite database file: all the state 
 ```text
 data/
   mojay.toml                        # data folder format version
+  topics/.admin.lock                # flock held while creating or deleting a topic
   topics/<topic>/
-    meta.toml                       # partitions, segment size, fsync policy, retention
+    meta.toml                       # format, partitions, segment size, fsync policy, retention
+    topic.lock                      # shared flock held by every open producer and reader
     partitions.state                # shared state of each partition, memory-mapped
     p0/
       write.lock                    # flock held by a writer while it writes a batch
@@ -40,7 +42,9 @@ A topic is a folder with one sub-folder per partition. Each consumer group has i
 | File | Written by | Purpose |
 | --- | --- | --- |
 | `mojay.toml` | `Db::open`, once | Marks the folder as a Mojay data folder and records its format version. |
+| `topics/.admin.lock` | Topic creation and deletion | Taken with `flock` for the few milliseconds of a creation or deletion, so they never run at the same time. Its name starts with `.`, which no topic name can. |
 | `topics/<t>/meta.toml` | Topic creation, once | The topic configuration, fixed at creation. |
+| `topics/<t>/topic.lock` | Topic creation, once | Every open producer and reader holds a shared `flock` on it; deleting the topic needs it exclusively. See [Deleting a topic](../concepts/topics-and-partitions.md#deleting-a-topic). |
 | `topics/<t>/partitions.state` | Writers | One 64-byte slot per partition: read limit, end of the active segment, next offset, and so on. Mapped in memory by every process. See [Shared state and locks](./shared-state-and-locks.md). |
 | `p<N>/write.lock` | Writers | Taken with `flock` for the duration of one batch. Writers take turns on a partition. |
 | `p<N>/flush.lock` | Writers with `fsync = always` | Taken while one writer flushes the active segment for everyone waiting. See [Write path and group commit](./write-path-and-group-commit.md). |
@@ -63,7 +67,7 @@ A segment is named after its base offset, the offset of its first record, on 20 
 
 ```toml title="data/topics/orders/meta.toml"
 # Mojay topic metadata. Do not edit by hand.
-format_version = 2
+format_version = 3
 partitions = 1
 segment_max_bytes = 67108864
 index_interval_bytes = 4096
@@ -76,6 +80,7 @@ A topic with `fsync = "interval"` also has `fsync_interval_ms`. The retention ke
 
 - **Small files are replaced atomically.** `meta.toml`, `mojay.toml` and committed offsets are written to a temporary file, flushed with `fsync`, renamed over the old file, and then the folder itself is flushed so the rename survives a power loss. A reader sees the old content or the new one, never a mix.
 - **Topics appear complete or not at all.** A new topic is prepared in a temporary folder whose name starts with `.` (`meta.toml`, `partitions.state`, the partition folders), made durable, then renamed to its final name. Names starting with `.` are ignored by the topic listing, so an interrupted creation leaves no half-made topic. This is also why topic and group names cannot start with `.`.
+- **Topics disappear at once.** Deleting a topic first renames its folder to `.deleting-<topic>-…`, so it vanishes from the listing and its name is free, then removes the groups' committed offsets for it, then the folder. After a crash in between, the next topic creation or deletion finishes the job before anything else.
 - **Names** of topics and groups are 1 to 249 characters among `a-z`, `A-Z`, `0-9`, `.`, `_` and `-`, so they are valid folder names everywhere.
 - **Partition files appear on first write.** A new partition folder is empty; the first producer to open it creates segment `0`, its index and the lock files.
 
@@ -86,10 +91,12 @@ Each file format carries its own version, so an incompatible change fails clearl
 | What | Where the version lives | Current version |
 | --- | --- | --- |
 | Data folder | `format_version` in `mojay.toml` | 2 |
-| Topic | `format_version` in `meta.toml` | 2 |
+| Topic | `format_version` in `meta.toml` | 3 |
 | Segment | `u16` in the 16-byte header of each `.log` | 1 |
 
 Data folder format 2 replaced the committed offsets file of each partition with one file per group and topic. A data folder in format 1 is refused with `Error::Corrupt`: there is no migration, so recreate the folder.
+
+Topic format 3 added `topic.lock`, which lets Mojay refuse to delete a topic that is still in use. Older Mojay versions don't take that lock, so the format changed: they refuse format 3 topics, and Mojay refuses format 2 topics (created by 0.1.x) with an error saying to delete and recreate them. There is no migration; `delete_topic` still works on a format 2 topic, so stop older processes using it first.
 
 Topic format 2 introduced several writers per partition and the `partitions.state` file. A topic created in format 1 (single writer) is refused with an error saying to recreate it: there is no migration. Any other unknown version is reported as `Error::Corrupt`, with the file path and the version found.
 
