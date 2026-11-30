@@ -150,6 +150,54 @@ impl AsyncConsumer {
             .await
     }
 
+    /// Moves the position of an owned partition: see [`Consumer::seek`].
+    /// Calls run in order: a `poll` made after it starts at `offset`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Consumer::seek`], and [`Error::WorkerStopped`] if the
+    /// helper thread stopped.
+    ///
+    /// [`Error::WorkerStopped`]: crate::Error::WorkerStopped
+    pub async fn seek(&mut self, topic: &str, partition: u32, offset: u64) -> Result<()> {
+        let topic = topic.to_string();
+        self.worker
+            .run(move |consumer| consumer.seek(&topic, partition, offset))
+            .await
+    }
+
+    /// Moves the position of an owned partition to its first available
+    /// offset: see [`Consumer::seek_to_beginning`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Consumer::seek_to_beginning`], and
+    /// [`Error::WorkerStopped`] if the helper thread stopped.
+    ///
+    /// [`Error::WorkerStopped`]: crate::Error::WorkerStopped
+    pub async fn seek_to_beginning(&mut self, topic: &str, partition: u32) -> Result<()> {
+        let topic = topic.to_string();
+        self.worker
+            .run(move |consumer| consumer.seek_to_beginning(&topic, partition))
+            .await
+    }
+
+    /// Moves the position of an owned partition to its read limit: see
+    /// [`Consumer::seek_to_end`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Consumer::seek_to_end`], and [`Error::WorkerStopped`]
+    /// if the helper thread stopped.
+    ///
+    /// [`Error::WorkerStopped`]: crate::Error::WorkerStopped
+    pub async fn seek_to_end(&mut self, topic: &str, partition: u32) -> Result<()> {
+        let topic = topic.to_string();
+        self.worker
+            .run(move |consumer| consumer.seek_to_end(&topic, partition))
+            .await
+    }
+
     /// The partitions received or handed over since the last call, in order:
     /// see [`Consumer::take_rebalance_events`].
     ///

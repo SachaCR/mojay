@@ -95,6 +95,8 @@ Each producer and each consumer has its own thread and its own queue of calls:
 | `Db.open(path)` | Opens a data folder, creating it if needed. Several processes can open the same one. |
 | `db.createTopic(name, options?)` | Creates a topic. Throws `MOJAY_TOPIC_EXISTS` if it already exists. |
 | `db.deleteTopic(name)` | Deletes a topic, its messages and the offsets groups committed for it. Throws `MOJAY_TOPIC_IN_USE` while a producer or consumer, in any process, has it open: `close()` them first. |
+| `db.resetOffsets(group, topic, { to, partition? })` | Moves a stopped group's committed offsets: `to` is `'earliest'`, `'latest'` or an offset. Returns `[{ partition, before, after }]` (`before` is absent if nothing was committed). Throws `MOJAY_GROUP_ACTIVE` while one of the group's consumers is open, in any process. |
+| `db.previewOffsetReset(group, topic, { to, partition? })` | The same result, without changing anything. |
 | `db.listTopics()` | The topic names, sorted. |
 | `db.describeTopic(name)` | `{ name, partitions }`, with for each partition `partition`, `startOffset`, `readLimit`, `segments` (a count) and `sizeBytes`. |
 | `db.producer(topic)` | A writer on the topic. |
@@ -144,6 +146,8 @@ interval policy such as `fsync: 100`. See [Durability](../concepts/durability.md
 | `consumer.group` | The group name. |
 | `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. Resolves to a `ConsumerRecord[]`, empty if nothing arrived in time. |
 | `commit()` | Commits the position of each owned partition: everything returned by `poll` so far is processed. |
+| `seek(topic, partition, offset)` | Moves the position of an owned partition: the next `poll` starts at `offset`. Nothing is saved before the next commit. Rejects with `MOJAY_PARTITION_NOT_ASSIGNED` or `MOJAY_OFFSET_OUT_OF_RANGE`. |
+| `seekToBeginning(topic, partition)`, `seekToEnd(topic, partition)` | The same, to the first available offset or to the end (only new messages). |
 | `assignment()` | The partitions this member owns: `[{ topic, partition }]`. |
 | `rebalanceEvents()` | The partitions received or given up since the last call: `[{ kind: 'assigned' \| 'revoked', topic, partition }]`. |
 | `close()` | Leaves the group: commits if auto-commit is on, then hands the partitions back to the other members. |

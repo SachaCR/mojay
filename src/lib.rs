@@ -47,7 +47,8 @@ pub use async_api::{AsyncConsumer, AsyncProducer};
 pub use db::Db;
 pub use error::{Error, Result};
 pub use group::{
-    CommittedOffset, Consumer, ConsumerConfig, ConsumerRecord, RebalanceEvent, StartFrom,
+    CommittedOffset, Consumer, ConsumerConfig, ConsumerRecord, OffsetChange, RebalanceEvent,
+    ResetTo, StartFrom,
 };
 pub use log::{FsyncPolicy, LogConfig, PartitionLog, Retention};
 pub use record::{Header, MAX_RECORD_SIZE, Message, Record};

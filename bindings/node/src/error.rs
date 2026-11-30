@@ -37,6 +37,8 @@ impl BindingError {
                 E::TopicExists(_) => "MOJAY_TOPIC_EXISTS",
                 E::UnknownTopic(_) => "MOJAY_UNKNOWN_TOPIC",
                 E::TopicInUse(_) => "MOJAY_TOPIC_IN_USE",
+                E::PartitionNotAssigned { .. } => "MOJAY_PARTITION_NOT_ASSIGNED",
+                E::GroupActive(_) => "MOJAY_GROUP_ACTIVE",
                 E::InvalidName { .. } => "MOJAY_INVALID_NAME",
                 E::UnknownPartition { .. } => "MOJAY_UNKNOWN_PARTITION",
                 // Only from the Rust async API, which the binding does not use:

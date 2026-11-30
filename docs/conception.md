@@ -203,6 +203,23 @@ flowchart LR
 
 **Format 2** : `mojay.toml` passe à `format_version = 2` avec ce changement. Un dossier au format 1 est refusé à l'ouverture (`Error::Corrupt`), sans migration.
 
+## Déplacer la position d'un consumer
+
+**`seek`**, comme dans Kafka : `consumer.seek(topic, partition, offset)`, `seek_to_beginning(topic, partition)` et `seek_to_end(topic, partition)` déplacent la *position* d'une partition possédée, c'est-à-dire l'offset du prochain message que `poll` rendra. Usages : rejouer après un bug, sauter un message qui fait échouer le consumer, repartir d'une position que l'application stocke ailleurs, relire dans un test.
+
+- **La position, pas le commit** : rien n'est écrit sur le disque avant le prochain `commit()` (ou commit automatique). Un consumer qui s'arrête avant oublie le `seek` ; reculer puis commiter rejoue pour de bon, avancer puis commiter saute pour de bon.
+- **Seulement une partition possédée**, sinon `Error::PartitionNotAssigned`, comme l'exception de Kafka : dans un groupe, une partition n'appartient qu'à un membre.
+- **Au-delà de la limite de lecture : refusé** (`Error::OffsetOutOfRange`). Une position au-delà de la fin ferait attendre `poll` sans rien dire jusqu'à ce que cet offset existe ; une faute de frappe se voit ainsi tout de suite. La limite elle-même est acceptée : c'est la fin, où arrivent les prochains messages.
+- **Avant le premier offset** (supprimé par la rétention) : accepté, puis traité comme un offset commité disparu, selon `start_from`.
+- **Rebalance** : une partition cédée avant le commit reprend chez son nouveau propriétaire au dernier commit, comme dans Kafka. Limite connue : une partition reçue pendant un `poll` est lue dans ce même `poll`, avant que l'application puisse la positionner ; Kafka permet de le faire dans le callback d'assignation, avant toute lecture. Un `seek` sur une partition qui vient d'arriver ne vaut donc qu'à partir du `poll` suivant.
+- **API async** : `AsyncConsumer` a les mêmes méthodes ; les appels s'exécutent dans l'ordre, un `seek` suivi d'un `poll` prend donc effet avant lui.
+
+**Remise à zéro des offsets d'un groupe**, l'équivalent de `kafka-consumer-groups --reset-offsets` : `Db::reset_offsets(group, topic, partition, to)` écrit de nouveaux offsets commités pour toutes les partitions du topic, ou une seule, vers `Earliest` (le premier offset), `Latest` (la limite de lecture) ou un offset donné (mêmes règles que `seek`). `Db::preview_offset_reset` calcule les mêmes changements sans rien écrire. La commande `mojay reset-offsets` affiche ce plan, et ne l'applique qu'avec `--execute`, comme l'outil de Kafka.
+
+- **Seulement sur un groupe arrêté** : refusé (`Error::GroupActive`) tant qu'un membre vit, c'est-à-dire tient le verrou de son fichier `members/<id>.lock`. Un membre vivant écraserait les nouveaux offsets à son prochain commit.
+- **Comme un commit** : sous `offsets.lock`, fichier remplacé de façon atomique ; les entrées des autres partitions sont gardées.
+- **Limite** : un membre qui démarre pendant la remise à zéro peut lire les anciens offsets ; il faut arrêter le groupe avant, comme avec Kafka.
+
 ## Suppression d'un topic
 
 `Db::delete_topic(name)` supprime un topic, ses données et les offsets commités pour lui par tous les groupes. Elle est **refusée** (`Error::TopicInUse`) tant qu'un producteur, un lecteur ou un consumer l'a ouvert, dans n'importe quel processus. Supprimer les fichiers sous un writer qui les garde ouverts perdrait ses messages sans erreur : sous Unix, il continuerait d'écrire dans des fichiers supprimés.
@@ -256,7 +273,8 @@ loop {
 - **Administration** : `list_topics`, `describe_topic` (configuration, et pour chaque partition son premier offset, sa limite de lecture et ses segments), `committed_offsets` (offsets commités par chaque groupe), `delete_topic` (voir « Suppression d'un topic »).
 - **Inspection** : `mojay::inspect::dump_segment` lit un segment brut, sans rien réparer, et rapporte une éventuelle fin illisible au lieu d'échouer.
 - **Rebalance** : `consumer.take_rebalance_events()` rend les partitions reçues et cédées ; `consumer.assignment()` donne les partitions possédées.
-- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`, `TopicInUse`.
+- **Position** : `consumer.seek`, `seek_to_beginning`, `seek_to_end` ; `db.reset_offsets` et `db.preview_offset_reset` pour un groupe arrêté (voir « Déplacer la position d'un consumer »).
+- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`, `TopicInUse`, `PartitionNotAssigned`, `GroupActive`.
 - **API async** (feature `async`) : `AsyncProducer::open(&db, topic)` et `AsyncConsumer::open(&db, group, topics, config)`, puis les mêmes méthodes que la version synchrone, en `async`. Chacun possède un `Producer` ou un `Consumer` synchrone sur un thread dédié, qui exécute les appels dans l'ordre : aucune I/O, aucun verrou, aucun `fsync` ni l'attente de `poll` ne bloque un thread du runtime. Seuls les canaux de tokio (feature `sync`) sont utilisés : la bibliothèque ne démarre aucun runtime, et marche avec n'importe lequel. `close().await` attend la libération des verrous ; un simple `drop` ferme en arrière-plan, sur le thread dédié. `Error::WorkerStopped` signale un thread dédié arrêté par un panic ; la variante existe même sans la feature, pour qu'activer celle-ci ne casse jamais un `match` ailleurs (les features Cargo doivent rester additives).
 
 ```rust
@@ -340,7 +358,7 @@ Le MVP se construit de bas en haut. Chaque étape est testable seule, en commen�
 9. ✅ Benchmarks (`bench/`) et *group commit* : le `fsync` hors du verrou d'écriture, partagé par les writers concurrents.
 10. Plus tard, selon les besoins : une ABI C (pour Go, C++…) et un binding Python (PyO3).
 
-Après la V1, par ordre de fidélité à Kafka : positionnement d'un consumer sur un offset (`seek`), puis par timestamp (index temporel), compaction par clé, compression, couche protocole Kafka. La notification événementielle seulement si un usage réel la demande (voir les non-objectifs).
+Après la V1, par ordre de fidélité à Kafka : ✅ positionnement d'un consumer sur un offset (`seek`) et remise à zéro des offsets d'un groupe, puis positionnement par timestamp (index temporel), compaction par clé, compression, couche protocole Kafka. La notification événementielle seulement si un usage réel la demande (voir les non-objectifs).
 
 
 ## Décisions
@@ -365,6 +383,9 @@ Après la V1, par ordre de fidélité à Kafka : positionnement d'un consumer su
 | Âge d'un segment | Date de sa dernière écriture sur le disque, pas les timestamps des producteurs |
 | Commit d'une partition cédée | Seulement en commit automatique ; en manuel, relecture depuis le dernier commit plutôt qu'un risque de perte |
 | Notification des rebalances | `take_rebalance_events()` plutôt que des callbacks |
+| `seek` au-delà de la fin | Refusé (`OffsetOutOfRange`) plutôt que d'attendre que l'offset existe : une erreur visible tout de suite vaut mieux qu'un consumer qui ne reçoit plus rien |
+| `seek` sur une partition qui vient d'arriver | Effectif au `poll` suivant, faute de callback d'assignation ; à revoir si un usage réel le demande |
+| Remise à zéro des offsets | Groupe arrêté seulement (`GroupActive`), et aperçu par défaut dans la CLI (`--execute` pour appliquer), comme l'outil de Kafka |
 | Premier binding | Node.js avec napi-rs, avant l'ABI C et Python |
 | Appels asynchrones en Node | Un thread et une file par producteur ou consumer : ordre des appels garanti, pool de threads de Node jamais occupé |
 | API async en Rust | Feature `async` (pas `tokio` : elle marche avec n'importe quel runtime), un thread et une file par producteur ou consumer, comme le binding Node, plutôt que `spawn_blocking` et une boucle de `poll` réécrite : code synchrone réutilisé tel quel, ordre des appels garanti, runtime jamais bloqué. Seule la feature `sync` de tokio : n'importe quel runtime convient |

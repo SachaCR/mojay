@@ -70,6 +70,21 @@ pub enum Error {
         reason: String,
     },
 
+    /// `seek` on a partition this consumer does not own (another member of
+    /// its group does, or the consumer is not subscribed to the topic).
+    #[error("partition {partition} of topic \"{topic}\" is not assigned to this consumer")]
+    PartitionNotAssigned {
+        /// The topic of the partition.
+        topic: String,
+        /// The partition number.
+        partition: u32,
+    },
+
+    /// The group's committed offsets cannot be reset: a member of the group
+    /// is alive, and would overwrite them. Stop its consumers first.
+    #[error("group \"{0}\" has live members: stop its consumers first")]
+    GroupActive(String),
+
     /// A partition number beyond those of the topic.
     #[error("partition {partition} does not exist (the topic has {partitions})")]
     UnknownPartition {

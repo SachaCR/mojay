@@ -191,6 +191,8 @@ depends on your client library.
 | `ConsumerConfig::auto_commit` | `enable.auto.commit` and `auto.commit.interval.ms` |
 | `consumer.poll(timeout)` | The client's poll, or receive, call |
 | `consumer.commit()` | Commit the consumer's offsets |
+| `consumer.seek(topic, partition, offset)`, `seek_to_beginning`, `seek_to_end` | `seek`, `seekToBeginning`, `seekToEnd` |
+| `db.reset_offsets(group, topic, partition, to)`, `mojay reset-offsets` | `kafka-consumer-groups --reset-offsets` |
 | `take_rebalance_events()` | A rebalance listener (callbacks) |
 
 **Two defaults differ, so set them explicitly in the Kafka adapter:**

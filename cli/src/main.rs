@@ -52,6 +52,9 @@ enum Command {
     Produce(commands::produce::Args),
     /// Show a topic's messages, without committing anything.
     Tail(commands::tail::Args),
+    /// Move a stopped group's committed offsets (to the beginning, the end or
+    /// an offset). Shows the change only, unless --execute.
+    ResetOffsets(commands::reset_offsets::Args),
     /// Show the raw contents of a segment (positions, offsets, unreadable tail), for debugging.
     Dump(commands::dump::Args),
 }
@@ -79,6 +82,7 @@ fn run(cli: Cli, out: &mut impl Write) -> CliResult {
         Command::Describe { topic } => commands::describe::run(data, &topic, out),
         Command::Produce(args) => commands::produce::run(data, args, io::stdin().lock(), out),
         Command::Tail(args) => commands::tail::run(data, args, out),
+        Command::ResetOffsets(args) => commands::reset_offsets::run(data, args, out),
         Command::Dump(args) => commands::dump::run(data, args, out),
     }
 }

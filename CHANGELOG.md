@@ -25,16 +25,32 @@ turns that section into the section of the new version.
   recreate them (`delete_topic` works on them). Stop older processes first.
 - **New error variant `Error::TopicInUse`**: an exhaustive `match` on
   `mojay::Error` needs a new arm.
+- **Added `Consumer::seek`, `seek_to_beginning` and `seek_to_end`** (and the
+  same on `AsyncConsumer`), like Kafka's: they move the position of an owned
+  partition; nothing is saved before the next commit. An offset beyond the
+  read limit is refused with `Error::OffsetOutOfRange`, a partition the
+  consumer does not own with the new `Error::PartitionNotAssigned`.
+- **Added `Db::reset_offsets` and `Db::preview_offset_reset`**: move a stopped
+  group's committed offsets to the earliest offset, the latest, or a given
+  one, like `kafka-consumer-groups --reset-offsets`. Refused with the new
+  `Error::GroupActive` while a member of the group is alive.
 
 ### Command line
 
 - **`mojay delete-topic <name>`**. It asks for confirmation (the default
   answer is no); `--yes` skips the question, and is required without a
   terminal (scripts, CI).
+- **`mojay reset-offsets`**: shows how a stopped group's committed offsets
+  would move (`--to-earliest`, `--to-latest`, `--to-offset`), and applies it
+  with `--execute`, like Kafka's tool.
 
 ### Node.js binding
 
 - **`db.deleteTopic(name)`**, and the error code `MOJAY_TOPIC_IN_USE`.
+- **`consumer.seek`, `seekToBeginning` and `seekToEnd`**, and the error code
+  `MOJAY_PARTITION_NOT_ASSIGNED`.
+- **`db.resetOffsets(group, topic, { to, partition })`** and
+  **`db.previewOffsetReset(...)`**, and the error code `MOJAY_GROUP_ACTIVE`.
 
 ## [0.1.3] - 2026-11-27
 
