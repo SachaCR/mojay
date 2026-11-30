@@ -373,3 +373,24 @@ fn reset_offsets_shows_then_applies_the_change() {
     );
     assert!(error.contains("out of range"), "{error}");
 }
+
+#[test]
+fn messages_larger_than_the_topic_limit_are_refused() {
+    let dir = TempDir::new().unwrap();
+    ok(
+        dir.path(),
+        &["create-topic", "small", "--max-message-size", "100B"],
+    );
+    assert!(ok(dir.path(), &["describe", "small"]).contains("messages    100 B max"));
+    let error = mojay(
+        dir.path(),
+        &["produce", "small"],
+        &format!("{}\n", "x".repeat(200)),
+    );
+    assert!(!error.status.success());
+    let stderr = String::from_utf8(error.stderr).unwrap();
+    assert!(stderr.contains("record too large"), "{stderr}");
+
+    ok(dir.path(), &["create-topic", "default"]);
+    assert!(ok(dir.path(), &["describe", "default"]).contains("messages    1 MiB max"));
+}

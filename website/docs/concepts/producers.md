@@ -126,7 +126,7 @@ If no producer is open on a topic, retention is not applied.
 | Error | Cause |
 | --- | --- |
 | `Error::UnknownPartition` | `send_to` or `send_batch_to` with a partition the topic does not have. |
-| `Error::RecordTooLarge` | An encoded message larger than 16 MiB. Nothing was written. |
+| `Error::RecordTooLarge` | An encoded message larger than the topic's `max_message_bytes` (1 MiB by default). Nothing was written. |
 | `Error::InvalidRecord` | A message that cannot be encoded, such as more than 65,535 headers. Nothing was written. |
 | `Error::Io` | A file system error, for example a full disk. With `Interval`, an `fsync` failure in the background is returned by the next call. |
 

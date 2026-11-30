@@ -109,8 +109,12 @@ like (JSON, Protocol Buffers, plain text…).
 
 In Rust, `Message::new(key, value)` builds a keyed message,
 `Message::with_value(value)` a message without key, and `.header(key, value)` and
-`.timestamp(millis)` add the rest. An encoded message, including its headers,
-cannot exceed 16 MiB (`mojay::MAX_RECORD_SIZE`).
+`.timestamp(millis)` add the rest. An encoded message (its key, value and
+headers, plus about 35 bytes) cannot exceed the topic's `max_message_bytes`:
+**1 MiB by default, like Kafka's default**, so a prototype never relies on
+messages a default Kafka broker would refuse. A topic can raise it up to 16 MiB
+(`mojay::MAX_RECORD_SIZE`, the limit of the format). A message too large is
+refused with `Error::RecordTooLarge`, before anything is written.
 
 Timestamps come from the producer's clock: they are not guaranteed to increase
 with offsets.
@@ -144,6 +148,7 @@ db.create_topic("events", config)?;
 | `log.segment_max_bytes` | `segmentBytes` | `--segment-size` | 64 MiB | Size beyond which a partition moves on to a new segment file. |
 | `log.index_interval_bytes` | — | — | 4096 | Bytes written between two entries of a segment's index. You rarely need to change it. |
 | `log.fsync` | `fsync` | `--fsync` | `Always` | When data is forced to disk. See [Durability](./durability.md). |
+| `log.max_message_bytes` | `maxMessageBytes` | `--max-message-size` | 1 MiB | Largest encoded message accepted, up to 16 MiB. The same default as Kafka's `max.message.bytes`. |
 | `log.retention.max_bytes` | `retentionBytes` | `--retention-size` | none | Maximum size of each partition. See [Retention](./retention.md). |
 | `log.retention.max_age` | `retentionMs` | `--retention-time` | none | Maximum age of a segment. See [Retention](./retention.md). |
 

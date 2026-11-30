@@ -54,7 +54,7 @@ data/
   mojay.toml                       # version du format, 2 (seule clé acceptée)
   topics/.admin.lock               # flock pris le temps de créer ou de supprimer un topic
   topics/<topic>/
-    meta.toml                      # format (3), nombre de partitions, rétention, politique fsync
+    meta.toml                      # format (3), nombre de partitions, rétention, politique fsync, taille max. d'un message
     topic.lock                     # flock partagé par chaque producteur et lecteur ouvert
     partitions.state               # état partagé de chaque partition, en mmap
     p0/
@@ -132,6 +132,8 @@ L'ouverture d'un producteur répare chaque partition sous son verrou, comme avan
 **Ordre** : les offsets d'une partition suivent l'ordre de prise du verrou ; les messages d'un même producteur gardent l'ordre des appels ; ceux de producteurs différents s'entremêlent dans le temps.
 
 **Crash d'un writer** : l'OS libère ses verrous, le writer suivant voit `dirty` levé et répare la partition. Un enregistrement complet écrit juste avant le crash est conservé, même si l'envoi n'avait pas encore répondu (*at-least-once*). S'il est mort entre son écriture et son `fsync`, le prochain `fsync` d'un autre writer couvre aussi ses messages.
+
+**Taille maximale d'un message**, configurée par topic (`max_message_bytes` dans `meta.toml`) : **1 Mio par défaut, comme le `max.message.bytes` de Kafka**, et jusqu'à 16 Mio, la limite du format (`MAX_RECORD_SIZE`). On mesure l'enregistrement encodé : clé, valeur, headers, et environ 35 octets d'en-tête. Un message trop gros est refusé (`RecordTooLarge`) avant toute écriture, et tout son lot avec lui. Sans cette limite, un prototype pourrait reposer sans le savoir sur des messages qu'un broker Kafka par défaut refuserait. Un `meta.toml` sans la clé (topic créé avant elle) reçoit la valeur par défaut.
 
 **Rétention**, configurée par topic (`retention_bytes` et `retention_ms` dans `meta.toml`) :
 
@@ -380,6 +382,7 @@ Après la V1, par ordre de fidélité à Kafka : ✅ positionnement d'un consume
 | Voir les messages en texte | `mojay dump` (étape 6) plutôt qu'un second format de stockage : un seul format à fiabiliser |
 | Commit par défaut | Manuel ; automatique sur demande (`auto_commit`) |
 | Rétention par défaut | Aucune : on garde tout |
+| Taille maximale d'un message | 1 Mio par défaut, comme Kafka, configurable par topic jusqu'à 16 Mio : un prototype doit échouer là où Kafka échouerait |
 | Âge d'un segment | Date de sa dernière écriture sur le disque, pas les timestamps des producteurs |
 | Commit d'une partition cédée | Seulement en commit automatique ; en manuel, relecture depuis le dernier commit plutôt qu'un risque de perte |
 | Notification des rebalances | `take_rebalance_events()` plutôt que des callbacks |

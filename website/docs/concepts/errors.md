@@ -22,7 +22,7 @@ stable `code`.
 | `GroupActive(group)` | `MOJAY_GROUP_ACTIVE` | `reset_offsets` while a member of the group is alive, in any process. Nothing was changed. | Stop the group's consumers, then reset again. |
 | `InvalidName { name, reason }` | `MOJAY_INVALID_NAME` | A topic or group name that is empty, longer than 249 characters, starts with `.`, or has characters other than ASCII letters, digits, `.`, `_` and `-`. | Fix the name. |
 | `InvalidConfig(reason)` | `MOJAY_INVALID_CONFIG` | A configuration Mojay refuses: partitions outside 1 to 10,000, a segment size out of range, an `fsync` interval of zero, a consumer with no topic or the same topic twice. | Fix the configuration. The message says what is wrong. |
-| `RecordTooLarge { size, max }` | `MOJAY_RECORD_TOO_LARGE` | An encoded message larger than 16 MiB (`MAX_RECORD_SIZE`). Nothing was written. | Split the message, or store large payloads elsewhere and send a reference. |
+| `RecordTooLarge { size, max }` | `MOJAY_RECORD_TOO_LARGE` | An encoded message larger than the topic's `max_message_bytes` (1 MiB by default, up to 16 MiB). Nothing was written. | Split the message, store large payloads elsewhere and send a reference, or raise the topic's `max_message_bytes` (and Kafka's `max.message.bytes`). |
 | `InvalidRecord(reason)` | `MOJAY_INVALID_RECORD` | A message that cannot be encoded: more than 65,535 headers, or a header key longer than 65,535 bytes. Nothing was written. | Fix the message. |
 | `OffsetOutOfRange { offset, start, end }` | `MOJAY_OFFSET_OUT_OF_RANGE` | `TopicReader::read` at an offset before the start of the partition (deleted by retention) or beyond its read limit. | Read from `start`, or wait for new messages if you are at `end`. Consumers handle this case themselves. |
 | `Corrupt { path, reason }` | `MOJAY_CORRUPT` | Data on disk that Mojay cannot use and must not repair on its own. See below. | Inspect the file named in `path`. Do not delete files by hand before you understand the cause. |
@@ -76,7 +76,7 @@ for humans and may change.
 | `MOJAY_INVALID_NAME` | Invalid topic or group name. |
 | `MOJAY_INVALID_CONFIG` | Configuration refused by Mojay (0 partitions, segment too small, `fsync: 0`…). |
 | `MOJAY_INVALID_ARGUMENT` | An option with a value the binding does not accept, such as `fsync: 'sometimes'`, `startFrom: 'middle'` or a negative `retentionBytes`. |
-| `MOJAY_RECORD_TOO_LARGE` | Message larger than 16 MiB. |
+| `MOJAY_RECORD_TOO_LARGE` | Message larger than the topic's limit (1 MiB by default). |
 | `MOJAY_INVALID_RECORD` | Message that cannot be encoded (header key too long…). |
 | `MOJAY_OFFSET_OUT_OF_RANGE` | Offset outside the partition's bounds. |
 | `MOJAY_CORRUPT` | Unreadable data on disk. |

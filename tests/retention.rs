@@ -24,6 +24,7 @@ fn config(retention: Retention) -> LogConfig {
         index_interval_bytes: 64,
         fsync: FsyncPolicy::Never,
         retention,
+        ..LogConfig::default()
     }
 }
 

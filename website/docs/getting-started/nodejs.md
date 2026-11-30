@@ -109,6 +109,7 @@ Each producer and each consumer has its own thread and its own queue of calls:
 | `partitions` | `1` | Number of partitions, fixed at creation. |
 | `segmentBytes` | 64 MiB | Size of a segment file before moving to the next one. |
 | `fsync` | `'always'` | `'always'`: each message is on disk before it becomes readable. `'never'`: left to the OS. A number: one `fsync` every N milliseconds. See [Durability](../concepts/durability.md). |
+| `maxMessageBytes` | 1 MiB | Largest message accepted, in bytes, up to 16 MiB. The same default as Kafka. |
 | `retentionBytes` | none | Maximum size of **one partition**, in bytes. Beyond it, the oldest segments are deleted. |
 | `retentionMs` | none | Maximum age of a segment, in milliseconds since its last write. |
 

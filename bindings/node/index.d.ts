@@ -215,6 +215,11 @@ export interface TopicOptions {
    * `'never'`: left to the OS. A number: one fsync every N milliseconds.
    */
   fsync?: 'always' | 'never' | number
+  /**
+   * Largest message accepted, in bytes: 1 MiB by default, like Kafka.
+   * Up to 16 MiB.
+   */
+  maxMessageBytes?: number
   /** Maximum size of a partition, in bytes; beyond it, the oldest segments are deleted. */
   retentionBytes?: number
   /** Maximum age of a segment, in milliseconds since its last write. */

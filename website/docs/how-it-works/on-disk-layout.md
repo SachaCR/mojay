@@ -72,9 +72,10 @@ partitions = 1
 segment_max_bytes = 67108864
 index_interval_bytes = 4096
 fsync = "always"
+max_message_bytes = 1048576
 ```
 
-A topic with `fsync = "interval"` also has `fsync_interval_ms`. The retention keys, `retention_bytes` and `retention_ms`, are optional: without them, the topic keeps everything.
+A topic with `fsync = "interval"` also has `fsync_interval_ms`. The retention keys, `retention_bytes` and `retention_ms`, are optional: without them, the topic keeps everything. Without `max_message_bytes`, a topic gets the default, 1 MiB.
 
 ## How files are created and replaced
 

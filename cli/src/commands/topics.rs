@@ -22,6 +22,9 @@ pub struct CreateArgs {
     /// fsync policy: always, never, or an interval such as 100ms.
     #[arg(long, value_parser = parse::fsync, default_value = "always")]
     pub fsync: FsyncPolicy,
+    /// Largest message accepted, e.g. 4MiB. 1MiB by default, like Kafka.
+    #[arg(long, value_parser = parse::size, default_value = "1MiB")]
+    pub max_message_size: u64,
     /// Maximum partition size before the oldest segments are deleted, e.g. 10GiB.
     #[arg(long, value_parser = parse::size)]
     pub retention_size: Option<u64>,
@@ -37,6 +40,7 @@ pub fn create(data: &Path, args: CreateArgs, out: &mut impl Write) -> CliResult 
         log: LogConfig {
             segment_max_bytes: args.segment_size,
             fsync: args.fsync,
+            max_message_bytes: args.max_message_size,
             retention: Retention {
                 max_bytes: args.retention_size,
                 max_age: args.retention_time,

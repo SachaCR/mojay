@@ -23,6 +23,9 @@ pub struct TopicOptions {
     /// `'never'`: left to the OS. A number: one fsync every N milliseconds.
     #[napi(ts_type = "'always' | 'never' | number")]
     pub fsync: Option<Either<String, u32>>,
+    /// Largest message accepted, in bytes: 1 MiB by default, like Kafka.
+    /// Up to 16 MiB.
+    pub max_message_bytes: Option<i64>,
     /// Maximum size of a partition, in bytes; beyond it, the oldest segments are deleted.
     pub retention_bytes: Option<i64>,
     /// Maximum age of a segment, in milliseconds since its last write.
@@ -241,6 +244,8 @@ fn topic_config(options: TopicOptions) -> Result<mojay::TopicConfig, BindingErro
             segment_max_bytes: optional("segmentBytes", options.segment_bytes)?
                 .unwrap_or(defaults.segment_max_bytes),
             fsync,
+            max_message_bytes: optional("maxMessageBytes", options.max_message_bytes)?
+                .unwrap_or(defaults.max_message_bytes),
             retention: mojay::Retention {
                 max_bytes: optional("retentionBytes", options.retention_bytes)?,
                 max_age: optional("retentionMs", options.retention_ms)?.map(Duration::from_millis),
