@@ -3,6 +3,7 @@
 pub mod describe;
 pub mod dump;
 pub mod produce;
+pub mod reset_offsets;
 pub mod tail;
 pub mod topics;
 

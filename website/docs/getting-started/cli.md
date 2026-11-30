@@ -64,6 +64,7 @@ error: elsewhere is not a Mojay data directory (use --data or MOJAY_DATA)
 | [`describe`](#describe) | Configuration, partitions, segments, group lag | No |
 | [`produce`](#produce) | Sends messages | Yes |
 | [`tail`](#tail) | Shows messages | No |
+| [`reset-offsets`](#reset-offsets) | Moves a stopped group's committed offsets | Yes, with `--execute` |
 | [`dump`](#dump) | Shows the raw content of a segment file | No |
 
 `mojay --help` and `mojay <command> --help` list every option.
@@ -210,6 +211,39 @@ $ mojay tail orders
 
 Text is shown in quotes, with special characters escaped. A binary value is
 shown in hexadecimal (`0xff0010`), and a missing key or value as `null`.
+
+### `reset-offsets`
+
+```bash
+mojay reset-offsets --group <group> --topic <topic> (--to-earliest | --to-latest | --to-offset <n>) [--partition <p>] [--execute]
+```
+
+Moves the committed offsets of a stopped group, like
+`kafka-consumer-groups --reset-offsets`: the group's consumers then resume from
+there. Without `--execute`, it only shows what would change.
+
+| Option | Effect |
+| --- | --- |
+| `-g`, `--group <group>` | The group. It must be stopped: refused while one of its consumers is alive, in any process. |
+| `-t`, `--topic <topic>` | The topic. |
+| `-p`, `--partition <p>` | Only this partition. All partitions by default. |
+| `--to-earliest` | To the first available offset: read everything still kept again. |
+| `--to-latest` | To the end: only read messages written from now on. |
+| `--to-offset <n>` | To this offset. Refused beyond the end of a partition. |
+| `--execute` | Apply the change. |
+
+```console
+$ mojay reset-offsets -g billing -t orders --to-offset 1
+group  billing
+topic  orders
+
+partition       current          new
+0                     3            1
+
+dry run: nothing changed, add --execute to apply
+```
+
+`current` is `-` for a partition where the group has committed nothing.
 
 ### `dump`
 

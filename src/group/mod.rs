@@ -21,6 +21,7 @@ mod describe;
 mod membership;
 mod offsets;
 mod quota;
+mod reset;
 
 use std::fs;
 use std::io;
@@ -30,6 +31,8 @@ pub use config::{ConsumerConfig, StartFrom};
 pub use consumer::{Consumer, ConsumerRecord, RebalanceEvent};
 pub use describe::CommittedOffset;
 pub(crate) use describe::committed_offsets;
+pub(crate) use reset::reset_offsets;
+pub use reset::{OffsetChange, ResetTo};
 
 use crate::durable::sync_dir;
 use crate::error::Result;

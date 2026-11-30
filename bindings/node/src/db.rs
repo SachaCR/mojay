@@ -47,6 +47,26 @@ pub struct PartitionDescription {
     pub size_bytes: i64,
 }
 
+/// Where `resetOffsets` moves a stopped group.
+#[napi(object)]
+pub struct ResetOptions {
+    /// `'earliest'`: the first available offset (read everything kept again).
+    /// `'latest'`: the end (only read new messages). A number: this offset.
+    #[napi(ts_type = "'earliest' | 'latest' | number")]
+    pub to: Either<String, i64>,
+    /// Only this partition. All partitions by default.
+    pub partition: Option<u32>,
+}
+
+/// A partition's committed offset, before and after a reset.
+#[napi(object)]
+pub struct OffsetChange {
+    pub partition: u32,
+    /// Absent if the group had committed nothing on this partition.
+    pub before: Option<i64>,
+    pub after: i64,
+}
+
 /// A Mojay data directory, the equivalent of a SQLite database file.
 /// Several processes can open the same directory at the same time.
 #[napi]
@@ -133,6 +153,69 @@ impl Db {
         let consumer = to_js(&env, self.inner.consumer(&group, &names, config))?;
         to_js(&env, Consumer::start(group, consumer))
     }
+
+    /// Moves the committed offsets of a stopped group for `topic`, like
+    /// `kafka-consumer-groups --reset-offsets`, and returns each partition's
+    /// offset before and after. Fails with `MOJAY_GROUP_ACTIVE` while one of
+    /// the group's consumers is open, in any process: close them first.
+    #[napi]
+    pub fn reset_offsets(
+        &self,
+        env: Env,
+        group: String,
+        topic: String,
+        options: ResetOptions,
+    ) -> napi::Result<Vec<OffsetChange>> {
+        let to = to_js(&env, reset_to(options.to))?;
+        let changes = to_js(
+            &env,
+            self.inner
+                .reset_offsets(&group, &topic, options.partition, to),
+        )?;
+        Ok(to_js_changes(changes))
+    }
+
+    /// What `resetOffsets` would do, without changing anything.
+    #[napi]
+    pub fn preview_offset_reset(
+        &self,
+        env: Env,
+        group: String,
+        topic: String,
+        options: ResetOptions,
+    ) -> napi::Result<Vec<OffsetChange>> {
+        let to = to_js(&env, reset_to(options.to))?;
+        let changes = to_js(
+            &env,
+            self.inner
+                .preview_offset_reset(&group, &topic, options.partition, to),
+        )?;
+        Ok(to_js_changes(changes))
+    }
+}
+
+fn reset_to(to: Either<String, i64>) -> Result<mojay::ResetTo, BindingError> {
+    match to {
+        Either::A(target) => match target.as_str() {
+            "earliest" => Ok(mojay::ResetTo::Earliest),
+            "latest" => Ok(mojay::ResetTo::Latest),
+            other => Err(BindingError::InvalidArgument(format!(
+                "to: unknown value \"{other}\", expected 'earliest', 'latest' or an offset"
+            ))),
+        },
+        Either::B(target) => Ok(mojay::ResetTo::Offset(non_negative("to", target)?)),
+    }
+}
+
+fn to_js_changes(changes: Vec<mojay::OffsetChange>) -> Vec<OffsetChange> {
+    changes
+        .into_iter()
+        .map(|change| OffsetChange {
+            partition: change.partition,
+            before: change.before.map(offset),
+            after: offset(change.after),
+        })
+        .collect()
 }
 
 fn topic_config(options: TopicOptions) -> Result<mojay::TopicConfig, BindingError> {

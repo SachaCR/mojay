@@ -305,3 +305,71 @@ fn delete_topic_needs_yes_when_no_one_can_answer() {
     let error = fails(dir.path(), &["delete-topic", "orders"]);
     assert!(error.contains("does not exist"), "{error}");
 }
+
+#[test]
+fn reset_offsets_shows_then_applies_the_change() {
+    let dir = data_with_topic("1");
+    ok_with_input(dir.path(), &["produce", "orders"], "a\nb\nc\n");
+    let db = Db::open(dir.path()).unwrap();
+    let mut consumer = db
+        .consumer("billing", &["orders"], ConsumerConfig::default())
+        .unwrap();
+    while !consumer
+        .poll(Duration::from_millis(200))
+        .unwrap()
+        .is_empty()
+    {}
+    consumer.commit().unwrap();
+
+    let args = [
+        "reset-offsets",
+        "-g",
+        "billing",
+        "-t",
+        "orders",
+        "--to-offset",
+        "1",
+    ];
+    // A live member: refused, even for a dry run.
+    let error = fails(dir.path(), &args);
+    assert!(error.contains("live members"), "{error}");
+    drop(consumer);
+
+    let expected = "group  billing\ntopic  orders\n\n\
+                    partition       current          new\n\
+                    0                     3            1\n\n";
+    assert_eq!(
+        ok(dir.path(), &args),
+        format!("{expected}dry run: nothing changed, add --execute to apply\n")
+    );
+    assert_eq!(db.committed_offsets("orders").unwrap()[0].offset, 3);
+
+    let execute = [&args[..], &["--execute"]].concat();
+    assert_eq!(
+        ok(dir.path(), &execute),
+        format!("{expected}offsets reset\n")
+    );
+    assert_eq!(db.committed_offsets("orders").unwrap()[0].offset, 1);
+
+    let error = fails(
+        dir.path(),
+        &["reset-offsets", "-g", "billing", "-t", "orders"],
+    );
+    assert!(
+        error.contains("--to-earliest"),
+        "a target is required: {error}"
+    );
+    let error = fails(
+        dir.path(),
+        &[
+            "reset-offsets",
+            "-g",
+            "billing",
+            "-t",
+            "orders",
+            "--to-offset",
+            "9",
+        ],
+    );
+    assert!(error.contains("out of range"), "{error}");
+}

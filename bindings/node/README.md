@@ -65,6 +65,8 @@ To test: `npm run build:debug`, then `npm test`. For a complete example:
 | `Db.open(path)` | Opens a data folder, creating it if needed. Several processes can open the same one. |
 | `db.createTopic(name, options?)` | Creates a topic (see below). |
 | `db.deleteTopic(name)` | Deletes a topic, its messages and the offsets groups committed for it. Refused (`MOJAY_TOPIC_IN_USE`) while a producer or consumer, in any process, has it open. |
+| `db.resetOffsets(group, topic, { to, partition? })` | Moves a stopped group's committed offsets: `to` is `'earliest'`, `'latest'` or an offset. Returns `[{ partition, before, after }]` (`before` is absent if nothing was committed). Throws `MOJAY_GROUP_ACTIVE` while one of the group's consumers is open, in any process. |
+| `db.previewOffsetReset(group, topic, { to, partition? })` | The same result, without changing anything. |
 | `db.listTopics()` | Topic names, sorted. |
 | `db.describeTopic(name)` | For each partition: `startOffset`, `readLimit`, `segments`, `sizeBytes`. |
 | `db.producer(topic)` | A writer on the topic. Any number of producers, in any process, can write to the same topic and partition. |
@@ -99,6 +101,8 @@ in order. Without a `value`, the message is a tombstone.
 | --- | --- |
 | `poll(timeoutMs)` | Waits at most `timeoutMs` for messages. `Promise<ConsumerRecord[]>`, empty if nothing arrived in time. |
 | `commit()` | Commits the position of each owned partition. |
+| `seek(topic, partition, offset)` | Moves the position of an owned partition: the next `poll` starts at `offset`. Nothing is saved before the next commit. |
+| `seekToBeginning(topic, partition)`, `seekToEnd(topic, partition)` | The same, to the first available offset or to the end (only new messages). |
 | `assignment()` | The owned partitions: `[{ topic, partition }]`. |
 | `rebalanceEvents()` | Partitions received (`'assigned'`) or given up (`'revoked'`) since the last call. |
 | `close()` | Leaves the group: commits if auto-commit is on, then hands the partitions back. |
@@ -148,6 +152,8 @@ try {
 | --- | --- |
 | `MOJAY_TOPIC_EXISTS` | `createTopic` on a topic that already exists. |
 | `MOJAY_UNKNOWN_TOPIC` | No such topic. |
+| `MOJAY_GROUP_ACTIVE` | `resetOffsets` while one of the group's consumers is open: close them first. |
+| `MOJAY_PARTITION_NOT_ASSIGNED` | `seek` on a partition this consumer does not own. |
 | `MOJAY_TOPIC_IN_USE` | `deleteTopic` while a producer or consumer has the topic open: close them first. |
 | `MOJAY_UNKNOWN_PARTITION` | No such partition. |
 | `MOJAY_INVALID_NAME` | Invalid topic or group name (letters, digits, `.`, `_`, `-`). |

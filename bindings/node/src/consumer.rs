@@ -7,7 +7,7 @@ use napi::Env;
 use napi::bindgen_prelude::{Buffer, Object};
 use napi_derive::napi;
 
-use crate::convert::offset;
+use crate::convert::{non_negative, offset};
 use crate::error::BindingError;
 use crate::worker::Worker;
 
@@ -127,6 +127,59 @@ impl Consumer {
     pub fn commit<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
         self.worker
             .call(env, |consumer| Ok(consumer.commit()?), |_, ()| Ok(()))
+    }
+
+    /// Moves the position of an owned partition: the next `poll` returns its
+    /// messages from `offset` on. Nothing is saved before the next commit.
+    /// Rejects with `MOJAY_PARTITION_NOT_ASSIGNED` for a partition this member
+    /// does not own, `MOJAY_OFFSET_OUT_OF_RANGE` beyond the read limit.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn seek<'env>(
+        &self,
+        env: &'env Env,
+        topic: String,
+        partition: u32,
+        offset: i64,
+    ) -> napi::Result<Object<'env>> {
+        self.worker.call(
+            env,
+            move |consumer| {
+                let offset = non_negative("offset", offset)?;
+                Ok(consumer.seek(&topic, partition, offset)?)
+            },
+            |_, ()| Ok(()),
+        )
+    }
+
+    /// Moves the position of an owned partition to its first available offset.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn seek_to_beginning<'env>(
+        &self,
+        env: &'env Env,
+        topic: String,
+        partition: u32,
+    ) -> napi::Result<Object<'env>> {
+        self.worker.call(
+            env,
+            move |consumer| Ok(consumer.seek_to_beginning(&topic, partition)?),
+            |_, ()| Ok(()),
+        )
+    }
+
+    /// Moves the position of an owned partition to its read limit: only
+    /// messages written from now on are returned.
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn seek_to_end<'env>(
+        &self,
+        env: &'env Env,
+        topic: String,
+        partition: u32,
+    ) -> napi::Result<Object<'env>> {
+        self.worker.call(
+            env,
+            move |consumer| Ok(consumer.seek_to_end(&topic, partition)?),
+            |_, ()| Ok(()),
+        )
     }
 
     /// The partitions owned by this member.

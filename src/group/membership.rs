@@ -91,6 +91,38 @@ impl Membership {
     }
 }
 
+/// Whether the group whose directory is `group_dir` has a live member,
+/// registered or still joining. Modifies nothing.
+pub(super) fn has_live_members(group_dir: &Path) -> Result<bool> {
+    let members = group_dir.join("members");
+    let candidates = lock_files(&members, |name| name.ends_with(LOCK_SUFFIX))?
+        .into_iter()
+        .chain(lock_files(group_dir, |name| name.starts_with(".joining-"))?);
+    for path in candidates {
+        if matches!(FileLock::probe(&path)?, Probe::Held) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The files of `dir` whose name matches; none if `dir` does not exist.
+fn lock_files(dir: &Path, matches: impl Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut files = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name().to_str().is_some_and(&matches) {
+            files.push(entry.path());
+        }
+    }
+    Ok(files)
+}
+
 impl Drop for Membership {
     /// Clean departure: the file disappears before the lock is released.
     /// Otherwise, the others would delete it themselves upon seeing it free.
@@ -127,6 +159,25 @@ mod tests {
         let staying = Membership::join(dir.path()).unwrap();
         drop(Membership::join(dir.path()).unwrap());
         assert_eq!(staying.living_members().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_group_is_live_while_a_member_is() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert!(
+            !has_live_members(dir.path()).unwrap(),
+            "no members folder yet"
+        );
+        let member = Membership::join(dir.path()).unwrap();
+        assert!(has_live_members(dir.path()).unwrap());
+        drop(member);
+        assert!(!has_live_members(dir.path()).unwrap());
+
+        // Still joining: its temporary file is locked outside `members/`.
+        let joining = FileLock::try_exclusive(&dir.path().join(".joining-x")).unwrap();
+        assert!(has_live_members(dir.path()).unwrap());
+        drop(joining);
+        assert!(!has_live_members(dir.path()).unwrap());
     }
 
     #[test]

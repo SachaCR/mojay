@@ -210,6 +210,83 @@ impl Consumer {
             .map(|o| o.position)
     }
 
+    /// Moves the position of an owned partition: the next `poll` returns its
+    /// messages from `offset` on. Like Kafka's `seek`.
+    ///
+    /// Only the position changes: nothing is saved before the next commit
+    /// (manual or automatic). Seeking back then committing replays messages;
+    /// seeking forward then committing skips them. An offset deleted by
+    /// retention is accepted, then handled like a vanished committed offset
+    /// (see [`ConsumerConfig::start_from`]).
+    ///
+    /// A partition received during a `poll` is read in that same `poll`: a
+    /// `seek` on it takes effect from the next `poll`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::PartitionNotAssigned`] if this consumer does not own the
+    ///   partition.
+    /// - [`Error::OffsetOutOfRange`] if `offset` is beyond the read limit:
+    ///   `poll` would wait until such an offset exists.
+    /// - [`Error::Corrupt`] if the partition's shared state is unreadable.
+    pub fn seek(&mut self, topic: &str, partition: u32, offset: u64) -> Result<()> {
+        let i = self.owned_index(topic, partition)?;
+        let reader = &self.topics[self.owned[i].topic].reader;
+        let end = reader.read_limit(partition)?;
+        if offset > end {
+            return Err(Error::OffsetOutOfRange {
+                offset,
+                start: reader.start_offset(partition)?,
+                end,
+            });
+        }
+        self.owned[i].position = offset;
+        Ok(())
+    }
+
+    /// Moves the position of an owned partition to its first available
+    /// offset (the oldest message kept). See [`seek`](Self::seek).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::PartitionNotAssigned`] if this consumer does not own the
+    /// partition.
+    pub fn seek_to_beginning(&mut self, topic: &str, partition: u32) -> Result<()> {
+        let i = self.owned_index(topic, partition)?;
+        let start = self.topics[self.owned[i].topic]
+            .reader
+            .start_offset(partition)?;
+        self.owned[i].position = start;
+        Ok(())
+    }
+
+    /// Moves the position of an owned partition to its read limit: only
+    /// messages written from now on will be returned. See [`seek`](Self::seek).
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::PartitionNotAssigned`] if this consumer does not own the
+    ///   partition.
+    /// - [`Error::Corrupt`] if the partition's shared state is unreadable.
+    pub fn seek_to_end(&mut self, topic: &str, partition: u32) -> Result<()> {
+        let i = self.owned_index(topic, partition)?;
+        let end = self.topics[self.owned[i].topic]
+            .reader
+            .read_limit(partition)?;
+        self.owned[i].position = end;
+        Ok(())
+    }
+
+    fn owned_index(&self, topic: &str, partition: u32) -> Result<usize> {
+        self.owned
+            .iter()
+            .position(|o| o.partition == partition && self.topics[o.topic].name == topic)
+            .ok_or_else(|| Error::PartitionNotAssigned {
+                topic: topic.to_string(),
+                partition,
+            })
+    }
+
     /// The partitions received or handed over since the last call, in order.
     ///
     /// With manual commit, a handed-over partition resumes at its new

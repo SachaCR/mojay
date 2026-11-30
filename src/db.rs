@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::durable::write_atomic;
 use crate::error::{Error, Result, corrupt};
-use crate::group::{self, CommittedOffset, Consumer, ConsumerConfig};
+use crate::group::{self, CommittedOffset, Consumer, ConsumerConfig, OffsetChange, ResetTo};
 use crate::meta::{self, Meta, Value};
 use crate::topic::{self, Producer, TopicConfig, TopicDescription, TopicReader};
 
@@ -156,6 +156,66 @@ impl Db {
     fn finish_deletion(&self, deletion: topic::Deletion) -> Result<()> {
         group::forget_topic(&self.root.join(GROUPS_DIR), deletion.topic())?;
         deletion.finish()
+    }
+
+    /// What [`reset_offsets`](Self::reset_offsets) would do, without changing
+    /// anything: each partition's committed offset before and after.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`reset_offsets`](Self::reset_offsets).
+    pub fn preview_offset_reset(
+        &self,
+        group: &str,
+        topic: &str,
+        partition: Option<u32>,
+        to: ResetTo,
+    ) -> Result<Vec<OffsetChange>> {
+        let reader = self.reader(topic)?;
+        group::reset_offsets(
+            &self.root.join(GROUPS_DIR),
+            group,
+            &reader,
+            partition,
+            to,
+            false,
+        )
+    }
+
+    /// Sets the committed offsets of `group` for `topic` (all partitions, or
+    /// only `partition`), and returns each partition's offset before and
+    /// after. Like `kafka-consumer-groups --reset-offsets`: the group's
+    /// consumers then resume from there.
+    ///
+    /// The group must be stopped: a live member would overwrite the new
+    /// offsets at its next commit. A member starting during the reset may
+    /// still read the previous offsets.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::GroupActive`] while a member of the group is alive, in any
+    ///   process. Nothing is changed.
+    /// - [`Error::OffsetOutOfRange`] for [`ResetTo::Offset`] beyond a read limit.
+    /// - [`Error::UnknownTopic`], [`Error::UnknownPartition`],
+    ///   [`Error::InvalidName`] for the group name.
+    /// - [`Error::Corrupt`] if the group's offsets file is damaged,
+    ///   [`Error::Io`] on a file system error.
+    pub fn reset_offsets(
+        &self,
+        group: &str,
+        topic: &str,
+        partition: Option<u32>,
+        to: ResetTo,
+    ) -> Result<Vec<OffsetChange>> {
+        let reader = self.reader(topic)?;
+        group::reset_offsets(
+            &self.root.join(GROUPS_DIR),
+            group,
+            &reader,
+            partition,
+            to,
+            true,
+        )
     }
 
     fn topics_dir(&self) -> PathBuf {

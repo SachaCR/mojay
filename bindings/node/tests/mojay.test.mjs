@@ -321,3 +321,52 @@ test('deleteTopic is refused while the topic is open, then frees its name', asyn
   assert.equal(record.value.toString(), 'new')
   await reader.close()
 })
+
+test('seek moves the position of an owned partition', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('orders')
+  const producer = db.producer('orders')
+  for (let i = 0; i < 5; i++) await producer.send({ value: `m${i}` })
+  await producer.close()
+
+  const consumer = db.consumer('billing', ['orders'])
+  assert.equal((await pollExactly(consumer, 5)).length, 5)
+  await consumer.seek('orders', 0, 2)
+  assert.deepEqual((await pollExactly(consumer, 3)).map((r) => r.offset), [2, 3, 4])
+  await consumer.seekToBeginning('orders', 0)
+  assert.equal((await pollExactly(consumer, 5))[0].offset, 0)
+  await consumer.seekToEnd('orders', 0)
+  assert.deepEqual(await consumer.poll(100), [])
+
+  await rejectsWithCode(consumer.seek('orders', 3, 0), 'MOJAY_PARTITION_NOT_ASSIGNED')
+  await rejectsWithCode(consumer.seek('orders', 0, 99), 'MOJAY_OFFSET_OUT_OF_RANGE')
+  await rejectsWithCode(consumer.seek('orders', 0, -1), 'MOJAY_INVALID_ARGUMENT')
+  await consumer.close()
+})
+
+test('resetOffsets moves a stopped group, previewOffsetReset changes nothing', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('orders')
+  const producer = db.producer('orders')
+  for (let i = 0; i < 4; i++) await producer.send({ value: `m${i}` })
+  await producer.close()
+
+  const consumer = db.consumer('billing', ['orders'])
+  assert.equal((await pollExactly(consumer, 4)).length, 4)
+  await consumer.commit()
+  throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 'earliest' }), 'MOJAY_GROUP_ACTIVE')
+  await consumer.close()
+
+  assert.deepEqual(db.previewOffsetReset('billing', 'orders', { to: 1 }), [{ partition: 0, before: 4, after: 1 }])
+  assert.deepEqual(db.previewOffsetReset('never-ran', 'orders', { to: 'latest' }), [{ partition: 0, after: 4 }])
+  assert.deepEqual(db.resetOffsets('billing', 'orders', { to: 1, partition: 0 }), [{ partition: 0, before: 4, after: 1 }])
+
+  const again = db.consumer('billing', ['orders'])
+  assert.deepEqual((await pollExactly(again, 3)).map((r) => r.offset), [1, 2, 3])
+  await again.close()
+
+  throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 'middle' }), 'MOJAY_INVALID_ARGUMENT')
+  throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: -1 }), 'MOJAY_INVALID_ARGUMENT')
+  throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 99 }), 'MOJAY_OFFSET_OUT_OF_RANGE')
+  throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 0, partition: 5 }), 'MOJAY_UNKNOWN_PARTITION')
+})

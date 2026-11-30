@@ -159,6 +159,63 @@ few milliseconds.
 `db.consumer` fails with `Error::UnknownTopic` if a topic does not exist, and
 with `Error::InvalidConfig` if the list of topics is empty or has a duplicate.
 
+## Moving the position: `seek`
+
+Each partition a consumer owns has a **position**: the offset of the next
+message `poll` returns. `seek` moves it, as in Kafka:
+
+```rust
+consumer.seek("orders", 2, 1500)?;        // the next poll on partition 2 starts at 1500
+consumer.seek_to_beginning("orders", 2)?; // the oldest message still kept
+consumer.seek_to_end("orders", 2)?;       // only messages written from now on
+```
+
+Use it to replay messages after fixing a bug, to skip a message that keeps
+making your consumer fail, or to start from a position your application stores
+elsewhere.
+
+- **Only the position moves.** Nothing is saved until the next `commit()` (or
+  automatic commit). If the consumer stops first, the group resumes from its
+  last commit. Seeking back then committing replays for good; seeking forward
+  then committing skips for good.
+- **Only partitions you own.** Seeking any other partition fails with
+  `Error::PartitionNotAssigned`: in a group, another member owns it.
+- **Not beyond the end.** An offset past the read limit fails with
+  `Error::OffsetOutOfRange`, instead of leaving `poll` waiting for an offset
+  that doesn't exist yet. The read limit itself is accepted. An offset already
+  deleted by retention is accepted, then handled by `start_from`.
+- **Rebalances.** A partition handed over before you commit resumes at its new
+  owner from the last commit, as in Kafka. A partition received during a
+  `poll` is read in that same `poll`: a seek on it takes effect from the next
+  `poll`. Kafka lets you seek in its assignment callback, before any read;
+  Mojay has no callback.
+
+`AsyncConsumer` has the same methods. Its calls run in order, so a `poll` made
+after a `seek` starts at the new position.
+
+### Resetting a stopped group
+
+To move the committed offsets of a whole group, for example to replay a topic
+from the beginning, stop its consumers and reset them, as
+`kafka-consumer-groups --reset-offsets` does:
+
+```rust
+use mojay::ResetTo;
+
+// See what would change, without writing anything.
+for change in db.preview_offset_reset("billing", "orders", None, ResetTo::Earliest)? {
+    println!("partition {}: {:?} -> {}", change.partition, change.before, change.after);
+}
+db.reset_offsets("billing", "orders", None, ResetTo::Earliest)?;
+```
+
+`ResetTo` is `Earliest`, `Latest` or `Offset(n)`, for every partition or only
+one (`Some(partition)`). The reset is refused with `Error::GroupActive` while a
+member of the group is alive, in any process: it would overwrite the new
+offsets at its next commit. In Node.js: `db.resetOffsets(group, topic, { to })`
+and `db.previewOffsetReset(...)`. From the command line:
+[`mojay reset-offsets`](../getting-started/cli.md#reset-offsets).
+
 ## Reading without a group: `TopicReader`
 
 Sometimes you want to read a topic without joining a group and without

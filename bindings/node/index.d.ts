@@ -33,6 +33,20 @@ export declare class Consumer {
    * returned by `poll` are considered processed.
    */
   commit(): Promise<void>
+  /**
+   * Moves the position of an owned partition: the next `poll` returns its
+   * messages from `offset` on. Nothing is saved before the next commit.
+   * Rejects with `MOJAY_PARTITION_NOT_ASSIGNED` for a partition this member
+   * does not own, `MOJAY_OFFSET_OUT_OF_RANGE` beyond the read limit.
+   */
+  seek(topic: string, partition: number, offset: number): Promise<void>
+  /** Moves the position of an owned partition to its first available offset. */
+  seekToBeginning(topic: string, partition: number): Promise<void>
+  /**
+   * Moves the position of an owned partition to its read limit: only
+   * messages written from now on are returned.
+   */
+  seekToEnd(topic: string, partition: number): Promise<void>
   /** The partitions owned by this member. */
   assignment(): Promise<TopicPartition[]>
   /** The partitions assigned or revoked since the last call, in order. */
@@ -74,6 +88,15 @@ export declare class Db {
    * the same group share the partitions.
    */
   consumer(group: string, topics: Array<string>, options?: ConsumerOptions | undefined | null): Consumer
+  /**
+   * Moves the committed offsets of a stopped group for `topic`, like
+   * `kafka-consumer-groups --reset-offsets`, and returns each partition's
+   * offset before and after. Fails with `MOJAY_GROUP_ACTIVE` while one of
+   * the group's consumers is open, in any process: close them first.
+   */
+  resetOffsets(group: string, topic: string, options: ResetOptions): Array<OffsetChange>
+  /** What `resetOffsets` would do, without changing anything. */
+  previewOffsetReset(group: string, topic: string, options: ResetOptions): Array<OffsetChange>
 }
 
 /**
@@ -133,6 +156,14 @@ export interface Message {
   timestamp?: number
 }
 
+/** A partition's committed offset, before and after a reset. */
+export interface OffsetChange {
+  partition: number
+  /** Absent if the group had committed nothing on this partition. */
+  before?: number
+  after: number
+}
+
 export interface PartitionDescription {
   partition: number
   /** First available offset. */
@@ -148,6 +179,17 @@ export interface RebalanceEvent {
   kind: 'assigned' | 'revoked'
   topic: string
   partition: number
+}
+
+/** Where `resetOffsets` moves a stopped group. */
+export interface ResetOptions {
+  /**
+   * `'earliest'`: the first available offset (read everything kept again).
+   * `'latest'`: the end (only read new messages). A number: this offset.
+   */
+  to: 'earliest' | 'latest' | number
+  /** Only this partition. All partitions by default. */
+  partition?: number
 }
 
 /** Where a message was written. */
