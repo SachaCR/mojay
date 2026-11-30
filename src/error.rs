@@ -56,6 +56,11 @@ pub enum Error {
     #[error("topic \"{0}\" does not exist")]
     UnknownTopic(String),
 
+    /// The topic cannot be deleted: a producer, a reader or a consumer still
+    /// has it open, in this process or another. Nothing was deleted.
+    #[error("topic \"{0}\" is in use: close its producers, readers and consumers first")]
+    TopicInUse(String),
+
     /// A topic or group name that cannot be used as a directory name.
     #[error("invalid name \"{name}\": {reason}")]
     InvalidName {

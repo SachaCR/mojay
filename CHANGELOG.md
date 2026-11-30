@@ -11,6 +11,29 @@ turns that section into the section of the new version.
 
 ## [Unreleased]
 
+### Library (`mojay` crate)
+
+- **Added `Db::delete_topic`**: deletes a topic, its messages and the offsets
+  every group committed for it, so a topic recreated under the same name
+  starts empty. It is refused with the new `Error::TopicInUse` while a
+  producer, reader or consumer has the topic open, in any process. A deletion
+  interrupted by a crash is finished by the next topic creation or deletion.
+- **Changed disk format (topic format 3)**: each topic has a `topic.lock`,
+  held (shared) by every open producer and reader, which a deletion needs
+  exclusively. Older versions don't take it, so they refuse format 3 topics,
+  and this version refuses format 2 topics with `Error::Corrupt`: delete and
+  recreate them (`delete_topic` works on them). Stop older processes first.
+- **New error variant `Error::TopicInUse`**: an exhaustive `match` on
+  `mojay::Error` needs a new arm.
+
+### Command line
+
+- **`mojay delete-topic <name>`**.
+
+### Node.js binding
+
+- **`db.deleteTopic(name)`**, and the error code `MOJAY_TOPIC_IN_USE`.
+
 ## [0.1.3] - 2026-11-27
 
 ### Library (`mojay` crate)

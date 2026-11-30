@@ -61,6 +61,8 @@ A `flock` lock is shared with every child created by `fork`, until that child ca
 
 | Lock | Mode | Held | Purpose |
 | --- | --- | --- | --- |
+| `topics/.admin.lock` | Blocking, exclusive | Milliseconds: one creation or deletion | Topic creations and deletions run one at a time |
+| `topics/<t>/topic.lock` | Non-blocking, **shared** | The producer's or reader's lifetime | Marks the topic as in use. Deleting it takes the lock exclusively, without waiting, and is refused (`TopicInUse`) while anyone holds it |
 | `p<N>/write.lock` | Blocking, exclusive | Microseconds: one batch | Writers take turns appending to the partition |
 | `p<N>/flush.lock` | Blocking, exclusive | Milliseconds: one `fsync` | One writer flushes for all those waiting (`fsync = always` only) |
 | `groups/<g>/members/<id>.lock` | Non-blocking, exclusive | The member's lifetime | Liveness of a group member |
@@ -68,15 +70,15 @@ A `flock` lock is shared with every child created by `fork`, until that child ca
 
 Each producer opens its own descriptor on each lock file, so two producers in the same process exclude each other exactly like two producers in different processes. A blocking wait interrupted by a signal is retried.
 
-## Readers are lock-free
+## Readers never wait for a lock
 
-A `TopicReader` takes no lock at all and never writes a byte to disk. You can open as many as you like, in any process, while producers write. This is safe because:
+A `TopicReader` never waits for a lock and never writes a byte to disk. Its only lock is a shared one on `topic.lock`, which other readers and producers share too: it stops nobody, it only prevents deleting the topic while the reader is open. You can open as many readers as you like, in any process, while producers write. This is safe because:
 
 - the log is append-only: bytes below the read limit never change;
 - readers never go beyond the read limit, and the record checksums let them tell a write in progress from real damage;
 - reads are positional (`pread`), so there is no shared file cursor that another thread or process could move.
 
-Consumers in a group do take locks, but only on their group's files, never on the topic's: reading a partition is the same lock-free path.
+Consumers in a group also take locks on their group's files. Reading a partition is the same path as a reader's, without waiting for any lock.
 
 :::warning[Local file systems only]
 `flock` is not reliable on NFS, SMB or folders synchronized by a cloud client, and shared `mmap` needs processes on the same machine. Keep the data folder on a local disk.

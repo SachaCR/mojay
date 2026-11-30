@@ -42,6 +42,7 @@ error: elsewhere is not a Mojay data directory (use --data or MOJAY_DATA)
 | Command | Purpose | Changes data? |
 | --- | --- | --- |
 | [`create-topic`](#create-topic) | Creates a topic | Yes |
+| [`delete-topic`](#delete-topic) | Deletes a topic | Yes |
 | [`topics`](#topics) | Lists the topics | No |
 | [`describe`](#describe) | Configuration, partitions, segments, group lag | No |
 | [`produce`](#produce) | Sends messages | Yes |
@@ -70,6 +71,21 @@ creation.
 ```console
 $ mojay create-topic events -p 4 --fsync 100ms --retention-size 10GiB --retention-time 7d
 topic "events" created (4 partitions)
+```
+
+### `delete-topic`
+
+```bash
+mojay delete-topic <name>
+```
+
+Deletes the topic, its messages and the offsets every group committed for it.
+It is refused while a producer, a reader or a consumer, in any process, has the
+topic open: stop them first. There is no confirmation and no undo.
+
+```console
+$ mojay delete-topic events
+topic "events" deleted
 ```
 
 ### `topics`

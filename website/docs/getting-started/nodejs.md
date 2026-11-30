@@ -94,6 +94,7 @@ Each producer and each consumer has its own thread and its own queue of calls:
 | --- | --- |
 | `Db.open(path)` | Opens a data folder, creating it if needed. Several processes can open the same one. |
 | `db.createTopic(name, options?)` | Creates a topic. Throws `MOJAY_TOPIC_EXISTS` if it already exists. |
+| `db.deleteTopic(name)` | Deletes a topic, its messages and the offsets groups committed for it. Throws `MOJAY_TOPIC_IN_USE` while a producer or consumer, in any process, has it open: `close()` them first. |
 | `db.listTopics()` | The topic names, sorted. |
 | `db.describeTopic(name)` | `{ name, partitions }`, with for each partition `partition`, `startOffset`, `readLimit`, `segments` (a count) and `sizeBytes`. |
 | `db.producer(topic)` | A writer on the topic. |

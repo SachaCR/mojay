@@ -1,14 +1,15 @@
-//! Reading a topic, lock-free, from any process.
+//! Reading a topic from any process, without waiting for any lock.
 
 use std::path::Path;
 
-use super::{STATE_FILE, load_config, partition_dir};
+use super::{STATE_FILE, load_config, lock_in_use, partition_dir};
 use crate::error::{Error, Result};
+use crate::lock::SharedLock;
 use crate::log::PartitionReader;
 use crate::partition_state::PartitionStates;
 use crate::record::Record;
 
-/// A reader of a topic. It takes no lock and modifies nothing:
+/// A reader of a topic. It takes no write lock and modifies nothing:
 /// you can open as many as you like while a [`Producer`](crate::Producer)
 /// writes in another process.
 ///
@@ -19,10 +20,14 @@ pub struct TopicReader {
     topic: String,
     partitions: Vec<PartitionReader>,
     states: PartitionStates,
+    /// The topic cannot be deleted while it is open. Declared last: released
+    /// once the files are closed.
+    _in_use: SharedLock,
 }
 
 impl TopicReader {
     pub(crate) fn open(topic_dir: &Path, topic: &str) -> Result<Self> {
+        let in_use = lock_in_use(topic_dir, topic)?;
         let config = load_config(topic_dir)?;
         let partitions = (0..config.partitions)
             .map(|p| PartitionReader::open(&partition_dir(topic_dir, p)))
@@ -32,6 +37,7 @@ impl TopicReader {
             topic: topic.to_string(),
             partitions,
             states,
+            _in_use: in_use,
         })
     }
 

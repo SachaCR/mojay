@@ -55,7 +55,32 @@ impl Db {
 
     /// Creates a topic. Returns [`Error::TopicExists`] if it already exists.
     pub fn create_topic(&self, name: &str, config: TopicConfig) -> Result<()> {
+        let admin = topic::admin_lock(&self.topics_dir())?;
+        let _guard = admin.acquire()?;
+        // A topic deleted under this name must be fully forgotten first.
+        self.finish_interrupted_deletions()?;
         topic::create(&self.topics_dir(), name, &config)
+    }
+
+    /// Deletes a topic: its messages, and the offsets committed for it by
+    /// every group. A topic recreated under the same name starts empty, and
+    /// groups start it from [`ConsumerConfig::start_from`].
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::TopicInUse`] while a producer, reader or consumer has the
+    ///   topic open, in this process or another: close them first. Nothing
+    ///   is deleted.
+    /// - [`Error::UnknownTopic`] if it does not exist.
+    /// - [`Error::Io`] on a file system error. If it happens after the topic
+    ///   disappeared, the next `create_topic` or `delete_topic` finishes the
+    ///   deletion.
+    pub fn delete_topic(&self, name: &str) -> Result<()> {
+        let admin = topic::admin_lock(&self.topics_dir())?;
+        let _guard = admin.acquire()?;
+        self.finish_interrupted_deletions()?;
+        let deletion = topic::begin_delete(&self.topics_dir(), name)?;
+        self.finish_deletion(deletion)
     }
 
     /// The topic names, sorted.
@@ -115,6 +140,22 @@ impl Db {
     pub fn committed_offsets(&self, topic: &str) -> Result<Vec<CommittedOffset>> {
         let partitions = self.describe_topic(topic)?.config.partitions;
         group::committed_offsets(&self.root.join(GROUPS_DIR), topic, partitions)
+    }
+
+    /// Deletions interrupted by a crash: the topic is gone, but committed
+    /// offsets and files may remain. Under the admin lock.
+    fn finish_interrupted_deletions(&self) -> Result<()> {
+        for deletion in topic::interrupted_deletions(&self.topics_dir())? {
+            self.finish_deletion(deletion)?;
+        }
+        Ok(())
+    }
+
+    /// Forgets the committed offsets first: if a crash interrupts the
+    /// deletion, the `.deleting-*` directory left behind marks it unfinished.
+    fn finish_deletion(&self, deletion: topic::Deletion) -> Result<()> {
+        group::forget_topic(&self.root.join(GROUPS_DIR), deletion.topic())?;
+        deletion.finish()
     }
 
     fn topics_dir(&self) -> PathBuf {

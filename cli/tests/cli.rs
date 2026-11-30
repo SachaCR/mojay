@@ -265,3 +265,22 @@ fn create_topic_accepts_human_units() {
         "{describe}"
     );
 }
+
+#[test]
+fn delete_topic_removes_it_and_is_refused_while_in_use() {
+    let dir = data_with_topic("2");
+    ok_with_input(dir.path(), &["produce", "orders"], "a\nb\n");
+
+    let reader = Db::open(dir.path()).unwrap().reader("orders").unwrap();
+    let error = fails(dir.path(), &["delete-topic", "orders"]);
+    assert!(error.contains("in use"), "{error}");
+    drop(reader);
+
+    assert_eq!(
+        ok(dir.path(), &["delete-topic", "orders"]),
+        "topic \"orders\" deleted\n"
+    );
+    assert_eq!(ok(dir.path(), &["topics"]), "");
+    let error = fails(dir.path(), &["delete-topic", "orders"]);
+    assert!(error.contains("does not exist"), "{error}");
+}

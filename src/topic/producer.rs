@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::background_sync::{self, BackgroundSync, SharedLogs};
-use super::{FLUSH_LOCK_FILE, STATE_FILE, WRITE_LOCK_FILE, load_config, partition_dir};
+use super::{
+    FLUSH_LOCK_FILE, STATE_FILE, WRITE_LOCK_FILE, load_config, lock_in_use, partition_dir,
+};
 use crate::error::{Error, Result};
-use crate::lock::WriteLock;
+use crate::lock::{SharedLock, WriteLock};
 use crate::log::{FsyncPolicy, PartitionLog, Retention, segment_log_path};
 use crate::partition_state::PartitionStates;
 use crate::partitioner::Partitioner;
@@ -61,10 +63,14 @@ pub struct Producer {
     background_sync: Option<BackgroundSync>,
     retention: Retention,
     last_retention_check: Instant,
+    /// The topic cannot be deleted while it is open. Declared last: released
+    /// once the files are closed (and after the final `fsync` of `Drop`).
+    _in_use: SharedLock,
 }
 
 impl Producer {
     pub(crate) fn open(topic_dir: &Path, topic: &str) -> Result<Self> {
+        let in_use = lock_in_use(topic_dir, topic)?;
         let config = load_config(topic_dir)?;
         let states = PartitionStates::open(&topic_dir.join(STATE_FILE), config.partitions)?;
         let mut partitions = Vec::new();
@@ -109,6 +115,7 @@ impl Producer {
             background_sync,
             retention: config.log.retention,
             last_retention_check: Instant::now(),
+            _in_use: in_use,
         })
     }
 

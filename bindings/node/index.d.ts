@@ -53,6 +53,12 @@ export declare class Db {
   static open(path: string): Db
   /** Creates a topic. Fails with `MOJAY_TOPIC_EXISTS` if it already exists. */
   createTopic(name: string, options?: TopicOptions | undefined | null): void
+  /**
+   * Deletes a topic, its messages and the offsets every group committed
+   * for it. Fails with `MOJAY_TOPIC_IN_USE` while a producer or consumer
+   * (in this process or another) has it open: `close()` them first.
+   */
+  deleteTopic(name: string): void
   /** The topic names, sorted. */
   listTopics(): Array<string>
   /** The readable offsets and the size of each partition. */

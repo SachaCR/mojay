@@ -44,8 +44,10 @@ Un topic est un dossier avec un sous-dossier par partition. Chaque consumer grou
 ```
 data/
   mojay.toml                       # version du format, 2 (seule clé acceptée)
+  topics/.admin.lock               # flock pris le temps de créer ou de supprimer un topic
   topics/<topic>/
-    meta.toml                      # nombre de partitions, rétention, politique fsync
+    meta.toml                      # format (3), nombre de partitions, rétention, politique fsync
+    topic.lock                     # flock partagé par chaque producteur et lecteur ouvert
     partitions.state               # état partagé de chaque partition, en mmap
     p0/
       write.lock                   # flock pris par un writer pour écrire un lot
@@ -143,7 +145,7 @@ Un crash du processus ne perd que ce qui n'a pas encore été passé à `write`,
 
 ## Lecture des messages
 
-Un topic accepte autant de consumers que voulu, sans aucun verrou en lecture. Les offsets sont toujours ceux d'un groupe, même pour un consumer seul.
+Un topic accepte autant de consumers que voulu, sans attendre aucun verrou en lecture : un lecteur ne tient qu'un verrou partagé sur `topic.lock`, qui n'empêche que la suppression du topic. Les offsets sont toujours ceux d'un groupe, même pour un consumer seul.
 
 - **Lecture** : les segments sont lus par `pread`, par gros blocs. Le `mmap` ne sert qu'au fichier `partitions.state`. Aucune lecture ne dépasse la limite de lecture. Le log est append-only, donc lire pendant une écriture est sûr.
 - **Écriture en cours** : juste après la limite de lecture, le writer peut être en train d'écrire. Un enregistrement illisible à cet endroit n'est donc pas une erreur ; avant la limite, c'en est une. Le lecteur ne répare jamais rien, et découvre seul les nouveaux segments.
@@ -193,6 +195,28 @@ flowchart LR
 
 **Format 2** : `mojay.toml` passe à `format_version = 2` avec ce changement. Un dossier au format 1 est refusé à l'ouverture (`Error::Corrupt`), sans migration.
 
+## Suppression d'un topic
+
+`Db::delete_topic(name)` supprime un topic, ses données et les offsets commités pour lui par tous les groupes. Elle est **refusée** (`Error::TopicInUse`) tant qu'un producteur, un lecteur ou un consumer l'a ouvert, dans n'importe quel processus. Supprimer les fichiers sous un writer qui les garde ouverts perdrait ses messages sans erreur : sous Unix, il continuerait d'écrire dans des fichiers supprimés.
+
+**Verrou d'usage** : `topics/<topic>/topic.lock`, créé avec le topic.
+
+- Chaque `Producer` et chaque `TopicReader` (donc chaque consumer, et `describe_topic` le temps de lire) prend `flock(LOCK_SH | LOCK_NB)` à l'ouverture et le garde jusqu'à sa fermeture. Partagé : autant d'utilisateurs que voulu, sans s'attendre.
+- `delete_topic` prend `flock(LOCK_EX | LOCK_NB)` : refusé tant qu'un verrou partagé est tenu. Un processus mort a perdu les siens : son topic se supprime.
+- À l'ouverture, un verrou partagé refusé signifie une suppression en cours : le topic est traité comme inexistant (`UnknownTopic`). Une fois le verrou pris, on vérifie que `topic.lock` est toujours le même fichier à son chemin (même inode) : sinon le topic a été supprimé, voire recréé, entre l'ouverture du fichier et sa prise, et l'ouverture recommence.
+
+**Étapes**, sous `topics/.admin.lock` (bloquant : créations et suppressions de topics se suivent, chacune ne dure que quelques millisecondes) :
+
+1. terminer les suppressions interrompues par un crash (ci-dessous) ;
+2. prendre `topic.lock` en exclusif, sans attendre, sinon `TopicInUse` ;
+3. renommer `topics/<topic>` en `topics/.deleting-<topic>-<pid>-<nanos>`, puis `fsync` de `topics/` : le topic disparaît d'un coup, de la liste comme des ouvertures, et son nom est libre ;
+4. dans chaque groupe, sous son `offsets.lock` : supprimer `offsets/<topic>` et les fichiers `partitions/<topic>-<p>.lock` ;
+5. supprimer le dossier renommé.
+
+**Crash** : après l'étape 3, le topic n'existe plus, mais des offsets commités peuvent rester. Ils seraient dangereux : un topic recréé sous le même nom reprendrait à ces offsets, et un offset au-delà de la limite de lecture est ramené à la limite, ce qui sauterait des messages. Le dossier `.deleting-<topic>-*` restant (ignoré par la liste des topics) sert de marque : `create_topic` et `delete_topic` commencent, sous `topics/.admin.lock`, par terminer chacune de ces suppressions (étapes 4 et 5). Le verrou d'administration empêche qu'une création concurrente du même nom voie ses offsets effacés après être devenue visible.
+
+**Format de topic 3** : un processus d'une version antérieure ne prend pas `topic.lock`, et `delete_topic` pourrait supprimer un topic qu'il utilise. Les topics passent donc au format 3 (`format_version = 3` dans `meta.toml`) : une version antérieure refuse un topic au format 3, et cette version refuse un topic au format 2 avec une erreur claire (« recréez-le »), comme pour le format 1, sans migration. Un topic au format 2 peut toutefois être supprimé, pour être recréé : `delete_topic` crée alors son `topic.lock`, mais ne peut pas voir un processus d'une version antérieure qui l'utiliserait encore : à arrêter avant.
+
 ## API publique Rust (esquisse)
 
 L'API est synchrone, avec trois points d'entrée : `Db`, `Producer` et `Consumer`. La feature Cargo `async` ajoute leur variante async, `AsyncProducer` et `AsyncConsumer` (voir plus bas).
@@ -220,11 +244,11 @@ loop {
 }
 ```
 
-- **Lecture brute** (disponible depuis l'étape 2) : `db.reader(topic)` renvoie un `TopicReader`, qui lit une partition à partir d'un offset, sans verrou et sans dépasser la limite de lecture. Les consumers de l'étape 3 s'appuient dessus.
-- **Administration** : `list_topics`, `describe_topic` (configuration, et pour chaque partition son premier offset, sa limite de lecture et ses segments), `committed_offsets` (offsets commités par chaque groupe). `delete_topic` reste à faire.
+- **Lecture brute** (disponible depuis l'étape 2) : `db.reader(topic)` renvoie un `TopicReader`, qui lit une partition à partir d'un offset, sans attendre de verrou et sans dépasser la limite de lecture. Les consumers de l'étape 3 s'appuient dessus.
+- **Administration** : `list_topics`, `describe_topic` (configuration, et pour chaque partition son premier offset, sa limite de lecture et ses segments), `committed_offsets` (offsets commités par chaque groupe), `delete_topic` (voir « Suppression d'un topic »).
 - **Inspection** : `mojay::inspect::dump_segment` lit un segment brut, sans rien réparer, et rapporte une éventuelle fin illisible au lieu d'échouer.
 - **Rebalance** : `consumer.take_rebalance_events()` rend les partitions reçues et cédées ; `consumer.assignment()` donne les partitions possédées.
-- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`.
+- **Erreurs** : `TopicExists`, `UnknownTopic`, `UnknownPartition`, `OffsetOutOfRange`, `RecordTooLarge`, `InvalidRecord`, `InvalidConfig`, `InvalidName`, `Corrupt`, `Io`, `WorkerStopped`, `TopicInUse`.
 - **API async** (feature `async`) : `AsyncProducer::open(&db, topic)` et `AsyncConsumer::open(&db, group, topics, config)`, puis les mêmes méthodes que la version synchrone, en `async`. Chacun possède un `Producer` ou un `Consumer` synchrone sur un thread dédié, qui exécute les appels dans l'ordre : aucune I/O, aucun verrou, aucun `fsync` ni l'attente de `poll` ne bloque un thread du runtime. Seuls les canaux de tokio (feature `sync`) sont utilisés : la bibliothèque ne démarre aucun runtime, et marche avec n'importe lequel. `close().await` attend la libération des verrous ; un simple `drop` ferme en arrière-plan, sur le thread dédié. `Error::WorkerStopped` signale un thread dédié arrêté par un panic ; la variante existe même sans la feature, pour qu'activer celle-ci ne casse jamais un `match` ailleurs (les features Cargo doivent rester additives).
 
 ```rust
@@ -321,6 +345,10 @@ Après la V1 : index temporel (positionnement par timestamp), compression, compa
 | Lecture des segments | `pread` ; `mmap` seulement pour `partitions.state` |
 | Écriture | Plusieurs writers par topic et par partition, chacun leur tour sous un verrou par partition (format de topic v2) |
 | Topics au format v1 | Refusés avec une erreur claire, sans migration : à recréer |
+| Topics au format v2 | Idem : refusés avec une erreur claire, à supprimer puis recréer (format 3 : `topic.lock`) |
+| Suppression d'un topic utilisé | Refusée (`TopicInUse`) tant qu'un producteur, un lecteur ou un consumer l'a ouvert, plutôt que de le supprimer sous lui : un writer continuerait d'écrire dans des fichiers supprimés, sans erreur |
+| Créations et suppressions de topics | Sérialisées par `topics/.admin.lock` : une suppression interrompue se termine avant toute création, sans course avec une création concurrente du même nom |
+| Compatibilité de `topic.lock` | Nouveau format de topic (3) plutôt qu'une simple consigne de mise à jour : une version antérieure ne prend pas ce verrou, elle doit donc refuser ces topics |
 | Windows | Hors périmètre de la V1 |
 | Voir les messages en texte | `mojay dump` (étape 6) plutôt qu'un second format de stockage : un seul format à fiabiliser |
 | Commit par défaut | Manuel ; automatique sur demande (`auto_commit`) |
