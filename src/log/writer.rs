@@ -148,6 +148,21 @@ impl PartitionLog {
         Ok(range)
     }
 
+    /// Checks a message against the format and this log's size limit, and
+    /// returns its encoded size. Nothing is written if a message fails.
+    fn validate(&self, message: &Message) -> Result<usize> {
+        let size = record::validate(message)?;
+        let max = self.config.max_message_bytes;
+        if size as u64 > max {
+            return Err(Error::RecordTooLarge {
+                size,
+                // At most MAX_RECORD_SIZE (checked by `LogConfig::validate`).
+                max: max as usize,
+            });
+        }
+        Ok(size)
+    }
+
     /// Like [`append_batch`](Self::append_batch), but without the final
     /// `fsync` of the `Always` policy: the caller flushes later, possibly
     /// together with other writers' messages (group commit). A segment sealed
@@ -155,7 +170,7 @@ impl PartitionLog {
     pub(crate) fn append_unsynced(&mut self, messages: &[Message]) -> Result<Range<u64>> {
         let sizes = messages
             .iter()
-            .map(record::validate)
+            .map(|message| self.validate(message))
             .collect::<Result<Vec<_>>>()?;
         let first_offset = self.next_offset();
         let timestamp = record::now_millis();

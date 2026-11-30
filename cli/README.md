@@ -63,6 +63,7 @@ mojay create-topic <name> [options]
 | `-p`, `--partitions <n>` | `1` | Number of partitions. Fixed: adding some would change the partition of every key. |
 | `--segment-size <size>` | `64MiB` | Size of a segment before moving to the next one. |
 | `--fsync <policy>` | `always` | `always` (each message is on disk before it becomes readable), `never` (left to the OS), or an interval such as `100ms`. |
+| `--max-message-size <size>` | `1MiB` | Largest message accepted, up to `16MiB`. The same default as Kafka. |
 | `--retention-size <size>` | none | Maximum size of **one partition**; beyond it, the oldest segments are deleted. |
 | `--retention-time <duration>` | none | Maximum age of a segment, since its last write. |
 
@@ -111,6 +112,7 @@ topic       orders
 partitions  3
 segments    64 MiB max
 fsync       always
+messages    1 MiB max
 retention   7d per segment
 
 partition         start   read limit     messages  segments         size

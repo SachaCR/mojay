@@ -73,6 +73,11 @@ fn write_config(description: &TopicDescription, out: &mut impl Write) -> CliResu
         FsyncPolicy::Interval(every) => format!("every {}", display::duration(every)),
     };
     writeln!(out, "fsync       {fsync}")?;
+    writeln!(
+        out,
+        "messages    {} max",
+        display::size(config.log.max_message_bytes)
+    )?;
     writeln!(out, "retention   {}", retention(&config.log.retention))?;
     Ok(())
 }

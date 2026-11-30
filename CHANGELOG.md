@@ -25,6 +25,12 @@ turns that section into the section of the new version.
   recreate them (`delete_topic` works on them). Stop older processes first.
 - **New error variant `Error::TopicInUse`**: an exhaustive `match` on
   `mojay::Error` needs a new arm.
+- **Changed: a topic refuses messages larger than 1 MiB by default**, like
+  Kafka's default `max.message.bytes`, so a prototype never relies on
+  messages a default Kafka broker would refuse. The new
+  `LogConfig::max_message_bytes` raises it, up to 16 MiB (`MAX_RECORD_SIZE`,
+  the previous limit for every topic). Code that builds a `LogConfig` by
+  listing every field needs the new one, or `..LogConfig::default()`.
 - **Added `Consumer::seek`, `seek_to_beginning` and `seek_to_end`** (and the
   same on `AsyncConsumer`), like Kafka's: they move the position of an owned
   partition; nothing is saved before the next commit. An offset beyond the
@@ -40,6 +46,8 @@ turns that section into the section of the new version.
 - **`mojay delete-topic <name>`**. It asks for confirmation (the default
   answer is no); `--yes` skips the question, and is required without a
   terminal (scripts, CI).
+- **`mojay create-topic --max-message-size <size>`** (1 MiB by default), and
+  `mojay describe` shows the limit.
 - **`mojay reset-offsets`**: shows how a stopped group's committed offsets
   would move (`--to-earliest`, `--to-latest`, `--to-offset`), and applies it
   with `--execute`, like Kafka's tool.
@@ -49,6 +57,7 @@ turns that section into the section of the new version.
 - **`db.deleteTopic(name)`**, and the error code `MOJAY_TOPIC_IN_USE`.
 - **`consumer.seek`, `seekToBeginning` and `seekToEnd`**, and the error code
   `MOJAY_PARTITION_NOT_ASSIGNED`.
+- **`createTopic` option `maxMessageBytes`** (1 MiB by default).
 - **`db.resetOffsets(group, topic, { to, partition })`** and
   **`db.previewOffsetReset(...)`**, and the error code `MOJAY_GROUP_ACTIVE`.
 

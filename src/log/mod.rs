@@ -20,7 +20,7 @@ pub use retention::Retention;
 pub use writer::PartitionLog;
 
 use crate::error::{Error, Result, corrupt};
-use crate::record::{MAX_RECORD_SIZE, Record};
+use crate::record::{MAX_RECORD_SIZE, MIN_RECORD_SIZE, Record};
 use crate::segment::{self, HEADER_SIZE, ReadRequest, SegmentRead};
 
 /// When to force data to disk.
@@ -45,6 +45,11 @@ pub struct LogConfig {
     pub index_interval_bytes: u64,
     /// When appended data is forced to disk.
     pub fsync: FsyncPolicy,
+    /// Largest encoded message accepted (key, value, headers and about 35
+    /// bytes of overhead): 1 MiB by default, like Kafka's default
+    /// `max.message.bytes`, so a prototype never relies on messages Kafka
+    /// would refuse. Up to [`MAX_RECORD_SIZE`] (16 MiB).
+    pub max_message_bytes: u64,
     /// Size and age limits of the partition. None by default.
     pub retention: Retention,
 }
@@ -55,10 +60,14 @@ impl Default for LogConfig {
             segment_max_bytes: 64 * 1024 * 1024,
             index_interval_bytes: 4096,
             fsync: FsyncPolicy::Always,
+            max_message_bytes: DEFAULT_MAX_MESSAGE_BYTES,
             retention: Retention::default(),
         }
     }
 }
+
+/// Like Kafka's default `max.message.bytes` (about 1 MB).
+const DEFAULT_MAX_MESSAGE_BYTES: u64 = 1024 * 1024;
 
 /// Index positions are `u32`s: a segment cannot exceed 4 GiB,
 /// including headroom for a final record of maximum size.
@@ -70,6 +79,13 @@ impl LogConfig {
             return Err(Error::InvalidConfig(format!(
                 "segment_max_bytes must be between {} and {MAX_SEGMENT_BYTES}",
                 HEADER_SIZE + 1
+            )));
+        }
+        if self.max_message_bytes < MIN_RECORD_SIZE as u64
+            || self.max_message_bytes > MAX_RECORD_SIZE as u64
+        {
+            return Err(Error::InvalidConfig(format!(
+                "max_message_bytes must be between {MIN_RECORD_SIZE} and {MAX_RECORD_SIZE}"
             )));
         }
         if self.fsync == FsyncPolicy::Interval(Duration::ZERO) {

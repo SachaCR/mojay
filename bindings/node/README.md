@@ -79,6 +79,7 @@ To test: `npm run build:debug`, then `npm test`. For a complete example:
 | `partitions` | `1` | Number of partitions, fixed at creation. |
 | `segmentBytes` | 64 MiB | Size of a segment before moving to the next one. |
 | `fsync` | `'always'` | `'always'`: each message is on disk before it becomes readable. `'never'`: left to the OS. A number: one fsync every N ms. |
+| `maxMessageBytes` | 1 MiB | Largest message accepted, in bytes, up to 16 MiB. The same default as Kafka. |
 | `retentionBytes` | none | Maximum size of **one partition**; beyond it, the oldest segments are deleted. |
 | `retentionMs` | none | Maximum age of a segment, since its last write. |
 
@@ -159,7 +160,7 @@ try {
 | `MOJAY_INVALID_NAME` | Invalid topic or group name (letters, digits, `.`, `_`, `-`). |
 | `MOJAY_INVALID_CONFIG` | Configuration refused (0 partitions, segment too small…). |
 | `MOJAY_INVALID_ARGUMENT` | Unknown option or invalid value (`fsync: 'sometimes'`, negative number…). |
-| `MOJAY_RECORD_TOO_LARGE` | Message larger than 16 MiB. |
+| `MOJAY_RECORD_TOO_LARGE` | Message larger than the topic's limit (`maxMessageBytes`, 1 MiB by default). |
 | `MOJAY_INVALID_RECORD` | Message that cannot be encoded (header key too long…). |
 | `MOJAY_OFFSET_OUT_OF_RANGE` | Offset outside the partition's bounds. |
 | `MOJAY_CORRUPT` | Unreadable data on disk. |

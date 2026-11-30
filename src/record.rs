@@ -23,6 +23,9 @@ const LEN_SIZE: usize = 4;
 const CRC_SIZE: usize = 4;
 /// offset + timestamp + attributes + key_len + value_len + headers_count
 const MIN_BODY_SIZE: usize = 8 + 8 + 1 + 4 + 4 + 2;
+/// Encoded size of a message with no key, value or headers: no size limit
+/// can be below it.
+pub(crate) const MIN_RECORD_SIZE: usize = LEN_SIZE + CRC_SIZE + MIN_BODY_SIZE;
 
 /// A message header: a text key and a binary value, as in Kafka.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -270,6 +270,10 @@ fn encode_config(config: &TopicConfig) -> String {
             Value::Int(config.log.index_interval_bytes),
         ),
         ("fsync", Value::Str(fsync.to_string())),
+        (
+            "max_message_bytes",
+            Value::Int(config.log.max_message_bytes),
+        ),
     ];
     if let Some(ms) = interval_ms {
         entries.push(("fsync_interval_ms", Value::Int(ms)));
@@ -313,6 +317,7 @@ fn load_config(topic_dir: &Path) -> Result<TopicConfig> {
         "fsync_interval_ms",
         "retention_bytes",
         "retention_ms",
+        "max_message_bytes",
     ])?;
     let version = meta.int("format_version")?;
     if version == 1 {
@@ -352,6 +357,10 @@ fn load_config(topic_dir: &Path) -> Result<TopicConfig> {
             segment_max_bytes: meta.int("segment_max_bytes")?,
             index_interval_bytes: meta.int("index_interval_bytes")?,
             fsync,
+            // Optional: topics created before the limit existed get the default.
+            max_message_bytes: meta
+                .opt_int("max_message_bytes")?
+                .unwrap_or(LogConfig::default().max_message_bytes),
             retention: Retention {
                 max_bytes: meta.opt_int("retention_bytes")?,
                 max_age: meta.opt_int("retention_ms")?.map(Duration::from_millis),
@@ -382,6 +391,7 @@ mod tests {
                     segment_max_bytes: 1 << 20,
                     index_interval_bytes: 512,
                     fsync,
+                    max_message_bytes: 4 << 20,
                     retention: Retention {
                         max_bytes: Some(1 << 30),
                         max_age: Some(Duration::from_secs(3600)),
@@ -391,6 +401,23 @@ mod tests {
             fs::write(dir.path().join(META_FILE), encode_config(&config)).unwrap();
             assert_eq!(load_config(dir.path()).unwrap(), config);
         }
+    }
+
+    #[test]
+    fn a_topic_without_a_message_size_limit_gets_the_default() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let text = encode_config(&TopicConfig::default());
+        let without: String = text
+            .lines()
+            .filter(|line| !line.starts_with("max_message_bytes"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        assert_ne!(without, text, "the key was written");
+        fs::write(dir.path().join(META_FILE), without).unwrap();
+        assert_eq!(
+            load_config(dir.path()).unwrap().log.max_message_bytes,
+            LogConfig::default().max_message_bytes
+        );
     }
 
     #[test]

@@ -370,3 +370,17 @@ test('resetOffsets moves a stopped group, previewOffsetReset changes nothing', a
   throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 99 }), 'MOJAY_OFFSET_OUT_OF_RANGE')
   throwsWithCode(() => db.resetOffsets('billing', 'orders', { to: 0, partition: 5 }), 'MOJAY_UNKNOWN_PARTITION')
 })
+
+test('a topic refuses messages larger than its limit, 1 MiB by default', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('small', { maxMessageBytes: 100 })
+  db.createTopic('default')
+  const small = db.producer('small')
+  await small.send({ value: 'x'.repeat(10) })
+  await rejectsWithCode(small.send({ value: 'x'.repeat(200) }), 'MOJAY_RECORD_TOO_LARGE')
+  const byDefault = db.producer('default')
+  await byDefault.send({ value: 'x'.repeat(1024 * 1024 - 35) })
+  await rejectsWithCode(byDefault.send({ value: 'x'.repeat(1024 * 1024) }), 'MOJAY_RECORD_TOO_LARGE')
+  await Promise.all([small.close(), byDefault.close()])
+  throwsWithCode(() => db.createTopic('huge', { maxMessageBytes: 32 * 1024 * 1024 }), 'MOJAY_INVALID_CONFIG')
+})

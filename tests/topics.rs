@@ -539,6 +539,7 @@ fn retention_by_one_writer_is_seen_by_the_others() {
                 max_bytes: Some(3000),
                 max_age: None,
             },
+            ..mojay::LogConfig::default()
         },
     };
     db.create_topic("shared", config).unwrap();

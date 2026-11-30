@@ -189,6 +189,7 @@ depends on your client library.
 | The consumer's group name | `group.id` |
 | `ConsumerConfig::start_from` | `auto.offset.reset` |
 | `ConsumerConfig::auto_commit` | `enable.auto.commit` and `auto.commit.interval.ms` |
+| The topic's `max_message_bytes` | The topic's `max.message.bytes` (and the producer's `max.request.size`) |
 | `consumer.poll(timeout)` | The client's poll, or receive, call |
 | `consumer.commit()` | Commit the consumer's offsets |
 | `consumer.seek(topic, partition, offset)`, `seek_to_beginning`, `seek_to_end` | `seek`, `seekToBeginning`, `seekToEnd` |
@@ -223,7 +224,7 @@ It differs on:
 | Topic | Mojay | Kafka |
 | --- | --- | --- |
 | Machines | One machine, one disk, no replication | A cluster, with replicas |
-| Message size | Up to 16 MiB | About 1 MB by default (broker setting) |
+| Largest message | 1 MiB by default, up to 16 MiB per topic (`max_message_bytes`) | About 1 MB by default (`max.message.bytes`), configurable |
 | A member that stops polling | Keeps its partitions until it polls again, closes or dies: there is no session timeout | Removed from the group after `max.poll.interval.ms` |
 | Rebalances | During `poll`, at most every 200 ms | Coordinated by the broker |
 | Delivery latency | A few milliseconds under load, up to 50 ms after a quiet period | Depends on the cluster and the client settings |
@@ -231,8 +232,9 @@ It differs on:
 | Deleting a topic | Refused while it's in use | Accepted; clients get errors afterwards |
 | Not supported | Transactions, exactly-once, compaction, compression | Supported |
 
-The message size is the one to watch while prototyping: a 5 MB message that
-Mojay accepts would be rejected by a default Kafka broker.
+Message sizes behave the same by default: Mojay refuses messages larger than
+1 MiB, as a default Kafka broker does. If you raise `max_message_bytes` on a
+Mojay topic, raise `max.message.bytes` on the Kafka topic too.
 
 ## Related pages
 
