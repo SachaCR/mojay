@@ -119,6 +119,7 @@ Each producer and each consumer has its own thread and its own queue of calls:
 | --- | --- |
 | `producer.topic` | The topic name. |
 | `send(message)` | Sends a message. Resolves to `{ partition, offset }`. |
+| `sendToAll(message)` | Sends the message to every partition (each member of a group sees it). Resolves to its offset in each. Completed by the next producer if this one dies; a crash can leave two copies on one partition. |
 | `flush()` | Forces everything sent so far to disk, whatever the `fsync` policy. |
 | `close()` | Finishes the pending sends, then closes the producer. |
 

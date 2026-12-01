@@ -168,6 +168,7 @@ mojay produce <topic> [value] [options]
 | --- | --- |
 | `-k`, `--key <key>` | Message key. It picks the partition (murmur2, like Kafka). |
 | `-p`, `--partition <n>` | Forces the partition. With neither key nor partition, messages are spread round-robin. |
+| `--all-partitions` | Sends each message to every partition (a broadcast: each member of a group sees it). Prints one `partition:offset` per copy. |
 | `-H`, `--header <key=value>` | A header. Repeatable. |
 | `-q`, `--quiet` | Prints nothing. |
 

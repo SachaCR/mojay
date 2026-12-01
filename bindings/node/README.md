@@ -88,6 +88,7 @@ To test: `npm run build:debug`, then `npm test`. For a complete example:
 | Method | Purpose |
 | --- | --- |
 | `send(message)` | Sends a message. `Promise<{ partition, offset }>`. |
+| `sendToAll(message)` | Sends the message to every partition (each member of a group sees it). Resolves to its offset in each. Completed by the next producer if this one dies; a crash can leave two copies on one partition. |
 | `flush()` | Forces everything sent so far onto disk. |
 | `close()` | Finishes pending sends, then closes the producer's files. |
 

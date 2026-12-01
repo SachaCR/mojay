@@ -151,16 +151,7 @@ impl PartitionLog {
     /// Checks a message against the format and this log's size limit, and
     /// returns its encoded size. Nothing is written if a message fails.
     fn validate(&self, message: &Message) -> Result<usize> {
-        let size = record::validate(message)?;
-        let max = self.config.max_message_bytes;
-        if size as u64 > max {
-            return Err(Error::RecordTooLarge {
-                size,
-                // At most MAX_RECORD_SIZE (checked by `LogConfig::validate`).
-                max: max as usize,
-            });
-        }
-        Ok(size)
+        validate_message(message, self.config.max_message_bytes)
     }
 
     /// Like [`append_batch`](Self::append_batch), but without the final
@@ -352,4 +343,18 @@ fn check_continuity(dir: &Path, segments: &[&Segment]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Checks a message against the format and a topic's size limit
+/// (`max_message_bytes`), and returns its encoded size.
+pub(crate) fn validate_message(message: &Message, max_message_bytes: u64) -> Result<usize> {
+    let size = record::validate(message)?;
+    if size as u64 > max_message_bytes {
+        return Err(Error::RecordTooLarge {
+            size,
+            // At most MAX_RECORD_SIZE (checked by `LogConfig::validate`).
+            max: max_message_bytes as usize,
+        });
+    }
+    Ok(size)
 }

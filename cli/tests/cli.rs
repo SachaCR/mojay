@@ -394,3 +394,20 @@ fn messages_larger_than_the_topic_limit_are_refused() {
     ok(dir.path(), &["create-topic", "default"]);
     assert!(ok(dir.path(), &["describe", "default"]).contains("messages    1 MiB max"));
 }
+
+#[test]
+fn produce_to_all_partitions_sends_a_copy_to_each() {
+    let dir = data_with_topic("3");
+    assert_eq!(
+        ok(
+            dir.path(),
+            &["produce", "orders", "reload", "--all-partitions"]
+        ),
+        "0:0\n1:0\n2:0\n"
+    );
+    let error = fails(
+        dir.path(),
+        &["produce", "orders", "x", "--all-partitions", "-p", "1"],
+    );
+    assert!(error.contains("cannot be used with"), "{error}");
+}

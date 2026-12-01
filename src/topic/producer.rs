@@ -11,19 +11,23 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::background_sync::{self, BackgroundSync, SharedLogs};
+use super::broadcast::Broadcast;
 use super::{
     FLUSH_LOCK_FILE, STATE_FILE, WRITE_LOCK_FILE, load_config, lock_in_use, partition_dir,
 };
 use crate::error::{Error, Result};
 use crate::lock::{SharedLock, WriteLock};
-use crate::log::{FsyncPolicy, PartitionLog, Retention, segment_log_path};
+use crate::log::{FsyncPolicy, PartitionLog, Retention, segment_log_path, validate_message};
 use crate::partition_state::PartitionStates;
 use crate::partitioner::Partitioner;
-use crate::record::Message;
+use crate::record::{self, Message};
 
 /// Minimum delay between two checks of segment age while
 /// sending. The size limit, on the other hand, is applied on each new segment.
 const RETENTION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// Minimum delay between two looks for broadcasts abandoned by a dead
+/// producer, while sending. Also done on open.
+const BROADCAST_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// A partition's files and locks, as seen by one producer.
 #[derive(Debug)]
@@ -63,6 +67,10 @@ pub struct Producer {
     background_sync: Option<BackgroundSync>,
     retention: Retention,
     last_retention_check: Instant,
+    max_message_bytes: u64,
+    last_broadcast_check: Instant,
+    /// The topic's directory, for its broadcasts.
+    dir: PathBuf,
     /// The topic cannot be deleted while it is open. Declared last: released
     /// once the files are closed (and after the final `fsync` of `Drop`).
     _in_use: SharedLock,
@@ -105,7 +113,7 @@ impl Producer {
             FsyncPolicy::Interval(every) => Some(BackgroundSync::start(Arc::clone(&logs), every)?),
             FsyncPolicy::Always | FsyncPolicy::Never => None,
         };
-        Ok(Self {
+        let mut producer = Self {
             topic: topic.to_string(),
             partitioner: Partitioner::new(config.partitions),
             logs,
@@ -115,8 +123,13 @@ impl Producer {
             background_sync,
             retention: config.log.retention,
             last_retention_check: Instant::now(),
+            max_message_bytes: config.log.max_message_bytes,
+            last_broadcast_check: Instant::now(),
+            dir: topic_dir.to_path_buf(),
             _in_use: in_use,
-        })
+        };
+        producer.finish_abandoned_broadcasts()?;
+        Ok(producer)
     }
 
     /// The name of the topic this producer writes to.
@@ -152,15 +165,88 @@ impl Producer {
     /// single lock, `write` and `fsync` for the batch.
     pub fn send_batch_to(&mut self, partition: u32, messages: &[Message]) -> Result<Range<u64>> {
         self.report_background_failure()?;
+        let range = self.write(partition, messages)?;
+        self.housekeeping()?;
+        Ok(range)
+    }
+
+    /// Sends `message` to **every** partition of the topic, and returns its
+    /// offset in each (index = partition): each member of a consumer group
+    /// then sees it, in order with its partition's other messages.
+    ///
+    /// Not atomic, but always completed: if this producer dies on the way,
+    /// the next producer to open the topic (or to send, within a second)
+    /// sends it to the partitions it had not reached. A crash can leave two
+    /// copies on one partition (at-least-once): consumers that must not
+    /// process it twice deduplicate it, for example with an id header.
+    /// Copies sent after a crash come after the messages written meanwhile.
+    ///
+    /// Each copy also costs two `fsync`s to record progress: meant for
+    /// occasional messages (control messages, markers), not a stream.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::RecordTooLarge`], [`Error::InvalidRecord`]: refused before
+    ///   anything is written.
+    /// - [`Error::Corrupt`] if an abandoned broadcast's state is unreadable.
+    /// - [`Error::Io`] on a file system error: the broadcast is completed
+    ///   later by a producer, as after a crash.
+    pub fn send_to_all(&mut self, message: &Message) -> Result<Vec<u64>> {
+        self.report_background_failure()?;
+        validate_message(message, self.max_message_bytes)?;
+        // Every copy carries the same timestamp, even one sent after a crash.
+        let message = Message {
+            timestamp: Some(message.timestamp.unwrap_or_else(record::now_millis)),
+            ..message.clone()
+        };
+        let mut broadcast = Broadcast::start(&self.dir, self.partitions(), &message)?;
+        let offsets = self.serve(&mut broadcast)?;
+        broadcast.finish()?;
+        self.housekeeping()?;
+        Ok(offsets)
+    }
+
+    /// Sends a broadcast's message to the partitions it has not reached,
+    /// recording each one right after its copy is written.
+    fn serve(&mut self, broadcast: &mut Broadcast) -> Result<Vec<u64>> {
+        let mut offsets = Vec::new();
+        for partition in broadcast.pending() {
+            let range = self.write(partition, std::slice::from_ref(broadcast.message()))?;
+            broadcast.mark_served(partition)?;
+            offsets.push(range.start);
+        }
+        Ok(offsets)
+    }
+
+    /// Completes the broadcasts of producers that died on the way.
+    fn finish_abandoned_broadcasts(&mut self) -> Result<()> {
+        self.last_broadcast_check = Instant::now();
+        for mut broadcast in Broadcast::claim_abandoned(&self.dir, self.partitions())? {
+            self.serve(&mut broadcast)?;
+            broadcast.finish()?;
+        }
+        Ok(())
+    }
+
+    /// Writes messages and makes them readable.
+    fn write(&mut self, partition: u32, messages: &[Message]) -> Result<Range<u64>> {
         let range = self.with_partition(partition, |log| log.append_unsynced(messages))?;
         self.make_readable(partition, range.end)?;
+        Ok(range)
+    }
 
+    /// The periodic work done while sending: retention by age, and
+    /// broadcasts abandoned by a dead producer.
+    fn housekeeping(&mut self) -> Result<()> {
         if self.retention.max_age.is_some()
             && self.last_retention_check.elapsed() >= RETENTION_CHECK_INTERVAL
         {
             self.enforce_retention()?;
         }
-        Ok(range)
+        if self.last_broadcast_check.elapsed() >= BROADCAST_CHECK_INTERVAL {
+            self.finish_abandoned_broadcasts()?;
+        }
+        Ok(())
     }
 
     /// Applies retention to all partitions now, and returns the

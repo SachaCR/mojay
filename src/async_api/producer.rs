@@ -70,6 +70,22 @@ impl AsyncProducer {
             .await
     }
 
+    /// Sends `message` to every partition, and returns its offset in each:
+    /// see [`Producer::send_to_all`]. Not atomic, but always completed,
+    /// by the next producer if this one dies on the way.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Producer::send_to_all`], and [`Error::WorkerStopped`]
+    /// if the helper thread stopped.
+    ///
+    /// [`Error::WorkerStopped`]: crate::Error::WorkerStopped
+    pub async fn send_to_all(&mut self, message: Message) -> Result<Vec<u64>> {
+        self.worker
+            .run(move |producer| producer.send_to_all(&message))
+            .await
+    }
+
     /// Appends a message to a given partition and returns its offset: see
     /// [`Producer::send_to`].
     ///

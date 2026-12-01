@@ -19,6 +19,7 @@
 //! topic takes it exclusively, so it is refused while the topic is in use.
 
 mod background_sync;
+mod broadcast;
 mod describe;
 mod producer;
 mod reader;
