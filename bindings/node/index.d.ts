@@ -109,6 +109,16 @@ export declare class Producer {
   get topic(): string
   /** Sends a message. The Promise resolves to its partition and offset. */
   send(message: Message): Promise<SendResult>
+  /**
+   * Sends the message to **every** partition (a broadcast: each member of
+   * a consumer group sees it), and resolves to its offset in each
+   * (index = partition). Not atomic, but always completed: if this
+   * process dies on the way, the next producer to open the topic sends it
+   * to the partitions it had not reached. A crash can leave two copies on
+   * one partition. Meant for occasional messages, not a stream. The
+   * message must not have a `partition`.
+   */
+  sendToAll(message: Message): Promise<number[]>
   /** Forces everything sent so far to be written to disk. */
   flush(): Promise<void>
   /** Finishes the pending sends, then closes the producer. */

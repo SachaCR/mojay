@@ -185,6 +185,7 @@ depends on your client library.
 | `Db::open(folder)` | `bootstrap.servers` |
 | `db.create_topic(name, config)` | The admin client, or the broker's automatic topic creation |
 | `producer.send(Message::new(key, value))` | Produce a record with a key and a value to the topic |
+| `producer.send_to_all(message)` | A loop sending to each partition, or a transaction |
 | Message headers | Record headers |
 | The consumer's group name | `group.id` |
 | `ConsumerConfig::start_from` | `auto.offset.reset` |

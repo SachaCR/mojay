@@ -11,6 +11,23 @@ turns that section into the section of the new version.
 
 ## [Unreleased]
 
+### Library (`mojay` crate)
+
+- **Added `Producer::send_to_all`** (and on `AsyncProducer`): sends a message
+  to every partition, so that every member of a consumer group sees it. Not
+  atomic, but always completed: the broadcast's progress is kept in
+  `topics/<t>/broadcasts/`, and if the producer dies on the way, the next one
+  to open the topic sends it to the remaining partitions. A crash can leave
+  two copies on one partition (at-least-once).
+
+### Command line
+
+- **`mojay produce --all-partitions`**.
+
+### Node.js binding
+
+- **`producer.sendToAll(message)`**.
+
 ## [0.2.0] - 2026-11-30
 
 ### Library (`mojay` crate)

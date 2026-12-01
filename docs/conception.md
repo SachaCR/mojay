@@ -56,6 +56,9 @@ data/
   topics/<topic>/
     meta.toml                      # format (3), nombre de partitions, rétention, politique fsync, taille max. d'un message
     topic.lock                     # flock partagé par chaque producteur et lecteur ouvert
+    broadcasts/                    # diffusions vers toutes les partitions en cours
+      <id>.lock                    # flock tenu par celui qui mène la diffusion
+      <id>.intent                  # le message et les partitions déjà servies
     partitions.state               # état partagé de chaque partition, en mmap
     p0/
       write.lock                   # flock pris par un writer pour écrire un lot
@@ -152,6 +155,32 @@ L'ouverture d'un producteur répare chaque partition sous son verrou, comme avan
 | `Never` | Laissé à l'OS | Oui | Non garanti |
 
 Un crash du processus ne perd que ce qui n'a pas encore été passé à `write`, car le cache de pages de l'OS survit. Seul `fsync` protège d'une coupure de courant ou d'un crash du noyau.
+
+## Diffusion vers toutes les partitions
+
+`Producer::send_to_all(message)` écrit le même message dans **chaque** partition du topic. Usage : que **chaque membre** d'un groupe le voie (un membre ne lit que ses partitions), par exemple un message de contrôle ou un marqueur, dans l'ordre avec les autres messages de sa partition. Kafka n'a pas d'équivalent direct : on y boucle sur les partitions, ou on utilise une transaction.
+
+**Garantie : chaque partition reçoit le message au moins une fois, tôt ou tard**, même si le producteur meurt en route. Ce n'est **pas** atomique (« tout ou rien ») : une version atomique demanderait d'annuler une diffusion interrompue à la récupération et de verrouiller toutes les partitions à la fois. On choisit plutôt de **terminer** une diffusion interrompue.
+
+**Fichiers**, dans `topics/<topic>/broadcasts/`, `<id>` unique (instant, pid, compteur, comme les identifiants de membres) :
+
+- `<id>.lock` : un `flock` exclusif tenu par celui qui mène la diffusion. Tenu : diffusion en cours, on n'y touche pas. Libre ou absent : son auteur est mort, elle est à terminer. Séparé des données, car remplacer un fichier de façon atomique change son inode, et un `flock` appartient à l'ancien : le verrou serait perdu sans bruit.
+- `<id>.intent` : le message (un enregistrement au format du log, avec son CRC), le nombre de partitions, l'ensemble des partitions déjà servies, puis un CRC32C de l'ensemble. Remplacé de façon atomique à chaque mise à jour (`write_atomic`). Un fichier invalide donne `Error::Corrupt`.
+
+**Étapes** :
+
+1. Valider le message (taille, headers) avant tout : un message refusé n'écrit rien.
+2. Créer et verrouiller `<id>.lock` (nom temporaire, verrou, `rename`, comme un fichier de membre), puis écrire `<id>.intent`, aucune partition servie. Le timestamp est fixé ici : toutes les copies portent le même.
+3. Pour chaque partition : l'envoyer comme un message ordinaire (un seul verrou d'écriture à la fois : les autres producteurs n'attendent jamais toutes les partitions), puis réécrire l'intention avec cette partition servie.
+4. Supprimer `<id>.intent`, puis `<id>.lock`.
+
+**Reprise** : à son ouverture, et au plus une fois par seconde pendant ses envois, un producteur parcourt `broadcasts/`. Pour chaque intention dont le verrou est libre ou absent, il le prend, envoie le message aux partitions **non servies**, en les notant comme ci-dessus, puis supprime les deux fichiers. Un `<id>.lock` sans intention (crash à l'étape 4) est simplement supprimé.
+
+**Doublons** : un crash entre l'envoi d'une copie et sa notation laisse cette partition non notée ; la reprise la sert à nouveau. Au plus une partition reçoit donc deux copies par crash. C'est la règle *at-least-once* de Mojay ; un consommateur qui ne doit pas traiter deux fois dédoublonne, par exemple avec un header d'identifiant à lui.
+
+**Limites** : une diffusion interrompue n'est terminée que lorsqu'un producteur ouvre le topic (ou envoie, dans la seconde) ; si aucun ne le fait, elle reste incomplète. Les copies envoyées après une reprise arrivent après les messages écrits entre-temps : leur place relative aux autres messages peut différer d'une partition à l'autre. Chaque copie coûte en plus deux `fsync` pour l'intention : la diffusion est faite pour des messages occasionnels, pas pour un flux.
+
+**Format** : un dossier optionnel. Une version antérieure l'ignore : elle ne termine pas les diffusions interrompues, mais ne lit rien de travers. Pas de changement de format de topic.
 
 ## Lecture des messages
 
@@ -398,6 +427,8 @@ Après la V1, par ordre de fidélité à Kafka : ✅ positionnement d'un consume
 | Membre qui n'appelle plus `poll` | Quitte son groupe après `max_poll_interval` (5 min par défaut, comme Kafka), grâce à un thread de surveillance par consumer, sans commit : un autre processus ne peut pas voler un `flock` |
 | `seek` au-delà de la fin | Refusé (`OffsetOutOfRange`) plutôt que d'attendre que l'offset existe : une erreur visible tout de suite vaut mieux qu'un consumer qui ne reçoit plus rien |
 | Partitions reçues pendant un `poll` | Le `poll` revient vide, avant de les lire, pour permettre un `seek` : l'équivalent du callback d'assignation de Kafka, sans callback |
+| Diffusion vers toutes les partitions | Terminée par le producteur suivant après un crash plutôt qu'atomique : at-least-once, aucune donnée supprimée, jamais toutes les partitions verrouillées à la fois |
+| Verrou d'une diffusion | Fichier `<id>.lock` séparé de `<id>.intent` : le remplacement atomique de l'intention change son inode, et ferait perdre un `flock` posé dessus |
 | Remise à zéro des offsets | Groupe arrêté seulement (`GroupActive`), et aperçu par défaut dans la CLI (`--execute` pour appliquer), comme l'outil de Kafka |
 | Premier binding | Node.js avec napi-rs, avant l'ABI C et Python |
 | Appels asynchrones en Node | Un thread et une file par producteur ou consumer : ordre des appels garanti, pool de threads de Node jamais occupé |

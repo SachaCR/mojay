@@ -20,6 +20,10 @@ pub struct Args {
     /// Force this partition instead of the one chosen from the key.
     #[arg(long, short)]
     pub partition: Option<u32>,
+    /// Send each message to every partition (a broadcast: each member of a
+    /// group sees it). Completed by the next producer if this one dies.
+    #[arg(long, conflicts_with = "partition")]
+    pub all_partitions: bool,
     /// A key=value header. Repeatable.
     #[arg(long = "header", short = 'H', value_parser = parse::header)]
     pub headers: Vec<(String, String)>,
@@ -56,12 +60,18 @@ fn send(producer: &mut Producer, args: &Args, value: &str, out: &mut impl Write)
             .collect(),
         timestamp: None,
     };
-    let (partition, offset) = match args.partition {
-        Some(partition) => (partition, producer.send_to(partition, &message)?),
-        None => producer.send(&message)?,
+    let sent: Vec<(u32, u64)> = if args.all_partitions {
+        (0..).zip(producer.send_to_all(&message)?).collect()
+    } else {
+        vec![match args.partition {
+            Some(partition) => (partition, producer.send_to(partition, &message)?),
+            None => producer.send(&message)?,
+        }]
     };
     if !args.quiet {
-        writeln!(out, "{partition}:{offset}")?;
+        for (partition, offset) in sent {
+            writeln!(out, "{partition}:{offset}")?;
+        }
     }
     Ok(())
 }

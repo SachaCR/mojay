@@ -14,6 +14,7 @@ it stays usable until you drop it (Rust) or `close()` it (Node.js).
 | `send(&message)` | `send(message)` | The partition and offset of the message. The partition comes from the key, or round-robin. |
 | `send_to(partition, &message)` | `send({ ...message, partition })` | The offset of the message. |
 | `send_batch_to(partition, &messages)` | — | The range of offsets given to the messages, in order. |
+| `send_to_all(&message)` | `sendToAll(message)` | Its offset in each partition. See [Broadcasting to every partition](#broadcasting-to-every-partition). |
 | `flush()` | `flush()` | Nothing: forces everything this producer appended to disk. |
 
 ```rust
@@ -36,6 +37,38 @@ What happens when a call returns depends on the topic's `fsync` policy:
   and readable by consumers, but may not be on disk yet.
 
 See [Durability](./durability.md) for what each policy survives.
+
+## Broadcasting to every partition
+
+`send_to_all` writes the same message to **every** partition of the topic. In
+a consumer group, each member reads only its own partitions: a broadcast is how
+**every member** sees a message, for example a control message ("reload your
+configuration") or an end-of-batch marker, in order with the other messages of
+its partition.
+
+```rust
+let offsets = producer.send_to_all(&Message::with_value("reload"))?;
+// offsets[p] is the message's offset in partition p
+```
+
+- **Always completed, not atomic.** If the producer dies on the way, the next
+  producer that opens the topic (or one that sends, within a second) sends the
+  message to the partitions it had not reached. If no producer ever opens the
+  topic again, the broadcast stays incomplete.
+- **At-least-once.** A crash right after a copy is written, before it is
+  recorded, leaves two copies on that partition. If your consumers must not
+  process it twice, give the message an id (a header, for example) and skip
+  ids they have already seen.
+- **Ordering.** Copies sent after a crash come after the messages written to
+  those partitions meanwhile.
+- **Cost.** Each copy also records progress on disk (two `fsync`s), and the
+  copies are sent one partition at a time, like normal sends: other producers
+  never wait. Meant for occasional messages, not a stream.
+- **Refused messages write nothing.** A message too large for the topic fails
+  before any copy is written.
+
+Kafka has no direct equivalent: Kafka applications loop over the partitions, or
+use a transaction. From the command line: `mojay produce <topic> --all-partitions`.
 
 ## Batches
 

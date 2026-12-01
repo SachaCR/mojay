@@ -234,6 +234,14 @@ offsets at its next commit. In Node.js: `db.resetOffsets(group, topic, { to })`
 and `db.previewOffsetReset(...)`. From the command line:
 [`mojay reset-offsets`](../getting-started/cli.md#reset-offsets).
 
+## Sending a message to every member
+
+Each member reads only its own partitions, so a message written to one
+partition reaches one member of each group. To make **every member** see a
+message, such as a control message or a marker, send it to every partition
+with `producer.send_to_all` (`sendToAll` in Node.js): see
+[Broadcasting to every partition](./producers.md#broadcasting-to-every-partition).
+
 ## A consumer that stops polling
 
 If your code doesn't call `poll` for longer than `max_poll_interval` (5 minutes

@@ -409,3 +409,17 @@ test('a consumer that stops polling leaves its group (maxPollIntervalMs)', async
   }
   await Promise.all([stuck.close(), other.close()])
 })
+
+test('sendToAll sends a copy to every partition', async (t) => {
+  const { db } = newDb(t)
+  db.createTopic('orders', { partitions: 3 })
+  const producer = db.producer('orders')
+  await producer.send({ value: 'before', partition: 1 })
+  assert.deepEqual(await producer.sendToAll({ value: 'reload' }), [0, 1, 0])
+  await rejectsWithCode(producer.sendToAll({ value: 'x', partition: 0 }), 'MOJAY_INVALID_ARGUMENT')
+  await producer.close()
+  const consumer = db.consumer('check', ['orders'])
+  const values = (await pollExactly(consumer, 4)).map((r) => r.value.toString())
+  assert.equal(values.filter((v) => v === 'reload').length, 3)
+  await consumer.close()
+})

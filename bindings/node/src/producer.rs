@@ -65,20 +65,7 @@ impl Producer {
     #[napi(ts_return_type = "Promise<SendResult>")]
     pub fn send<'env>(&self, env: &'env Env, message: Message) -> napi::Result<Object<'env>> {
         let partition = message.partition;
-        let message = mojay::Message {
-            key: message.key.map(bytes),
-            value: message.value.map(bytes),
-            headers: message
-                .headers
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, value)| mojay::Header {
-                    key,
-                    value: bytes(value),
-                })
-                .collect(),
-            timestamp: message.timestamp,
-        };
+        let message = to_mojay(message);
         self.worker.call(
             env,
             move |producer| {
@@ -96,6 +83,35 @@ impl Producer {
         )
     }
 
+    /// Sends the message to **every** partition (a broadcast: each member of
+    /// a consumer group sees it), and resolves to its offset in each
+    /// (index = partition). Not atomic, but always completed: if this
+    /// process dies on the way, the next producer to open the topic sends it
+    /// to the partitions it had not reached. A crash can leave two copies on
+    /// one partition. Meant for occasional messages, not a stream. The
+    /// message must not have a `partition`.
+    #[napi(ts_return_type = "Promise<number[]>")]
+    pub fn send_to_all<'env>(
+        &self,
+        env: &'env Env,
+        message: Message,
+    ) -> napi::Result<Object<'env>> {
+        let has_partition = message.partition.is_some();
+        let message = to_mojay(message);
+        self.worker.call(
+            env,
+            move |producer| {
+                if has_partition {
+                    return Err(BindingError::InvalidArgument(
+                        "sendToAll sends to every partition: remove `partition`".into(),
+                    ));
+                }
+                Ok(producer.send_to_all(&message)?)
+            },
+            |_, offsets| Ok(offsets.into_iter().map(offset).collect::<Vec<_>>()),
+        )
+    }
+
     /// Forces everything sent so far to be written to disk.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn flush<'env>(&self, env: &'env Env) -> napi::Result<Object<'env>> {
@@ -107,5 +123,22 @@ impl Producer {
     #[napi(ts_return_type = "Promise<void>")]
     pub fn close<'env>(&mut self, env: &'env Env) -> napi::Result<Object<'env>> {
         self.worker.close(env)
+    }
+}
+
+fn to_mojay(message: Message) -> mojay::Message {
+    mojay::Message {
+        key: message.key.map(bytes),
+        value: message.value.map(bytes),
+        headers: message
+            .headers
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, value)| mojay::Header {
+                key,
+                value: bytes(value),
+            })
+            .collect(),
+        timestamp: message.timestamp,
     }
 }

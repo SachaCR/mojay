@@ -654,8 +654,10 @@ mod tests {
     use super::*;
     use crate::{Db, FsyncPolicy, LogConfig, Message, Retention, TopicConfig};
 
-    /// Small segments whose sealed ones expire after `AGE`.
-    const AGE: Duration = Duration::from_millis(300);
+    /// Small segments whose sealed ones expire after `AGE`. Writing the
+    /// setup's messages must take less than that: with the whole lib suite
+    /// running in parallel, 300 ms was not always enough on macOS.
+    const AGE: Duration = Duration::from_secs(1);
     const COUNT: u64 = 30;
 
     /// A topic whose first partition holds `COUNT` messages over several

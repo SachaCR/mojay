@@ -28,6 +28,9 @@ data/
       00000000000000052417.log      # the next segment starts at offset 52417
       00000000000000052417.idx
     p1/ ...
+    broadcasts/                     # broadcasts in progress (send_to_all)
+      <id>.lock                     # flock held by whoever runs the broadcast
+      <id>.intent                   # the message, and the partitions already served
   groups/<group>/                   # a lone consumer is a group named after it
     members/<member_id>.lock        # locked for as long as the member lives
     partitions/<topic>-<p>.lock     # locked = partition owned by a member
@@ -46,6 +49,7 @@ A topic is a folder with one sub-folder per partition. Each consumer group has i
 | `topics/<t>/meta.toml` | Topic creation, once | The topic configuration, fixed at creation. |
 | `topics/<t>/topic.lock` | Topic creation, once | Every open producer and reader holds a shared `flock` on it; deleting the topic needs it exclusively. See [Deleting a topic](../concepts/topics-and-partitions.md#deleting-a-topic). |
 | `topics/<t>/partitions.state` | Writers | One 64-byte slot per partition: read limit, end of the active segment, next offset, and so on. Mapped in memory by every process. See [Shared state and locks](./shared-state-and-locks.md). |
+| `topics/<t>/broadcasts/<id>.lock`, `<id>.intent` | `send_to_all` | A broadcast in progress: its lock (held = running; free = its producer died) and its state, replaced atomically after each copy. A producer opening the topic finishes the broadcasts of dead producers. |
 | `p<N>/write.lock` | Writers | Taken with `flock` for the duration of one batch. Writers take turns on a partition. |
 | `p<N>/flush.lock` | Writers with `fsync = always` | Taken while one writer flushes the active segment for everyone waiting. See [Write path and group commit](./write-path-and-group-commit.md). |
 | `p<N>/<base>.log` | Writers | A segment: a 16-byte header, then records one after another. Append-only. |

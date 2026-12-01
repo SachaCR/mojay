@@ -18,6 +18,7 @@ use std::time::Duration;
 pub(crate) use reader::PartitionReader;
 pub use retention::Retention;
 pub use writer::PartitionLog;
+pub(crate) use writer::validate_message;
 
 use crate::error::{Error, Result, corrupt};
 use crate::record::{MAX_RECORD_SIZE, MIN_RECORD_SIZE, Record};
