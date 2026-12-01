@@ -11,6 +11,8 @@ turns that section into the section of the new version.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
 ### Library (`mojay` crate)
 
 - **Added `Producer::send_to_all`** (and on `AsyncProducer`): sends a message
@@ -171,6 +173,7 @@ plain name `mojay`, hence the scope.
 - Prebuilt binaries for macOS (arm64, x64) and Linux with glibc 2.35 or later
   (x64, arm64).
 
+[0.3.0]: https://github.com/SachaCR/mojay/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SachaCR/mojay/releases/tag/v0.2.0
 [0.1.3]: https://github.com/SachaCR/mojay/releases/tag/v0.1.3
 [0.1.2]: https://github.com/SachaCR/mojay/releases/tag/v0.1.2

@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "mojay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crc32c",
  "memmap2",
@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "mojay-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "mojay",
@@ -404,7 +404,7 @@ dependencies = [
 
 [[package]]
 name = "mojay-node"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "mojay",
  "napi",

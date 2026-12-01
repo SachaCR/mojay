@@ -1,6 +1,6 @@
 {
   "name": "@mojay-dev/node",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Topics, partitions, offsets and consumer groups in a local folder, with no server: SQLite for Kafka.",
   "keywords": [
     "kafka",
